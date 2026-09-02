@@ -109,6 +109,25 @@
         .tabs { display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 2px solid var(--border-color); flex-wrap: wrap; }
         .tab-btn { padding: 10px 20px; border: none; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 14px; font-weight: 500; border-bottom: 3px solid transparent; margin-bottom: -2px; }
         .tab-btn.active { color: var(--accent-color); border-bottom-color: var(--accent-color); }
+        .ueb-satz { cursor: pointer; border-radius: 3px; padding: 1px 2px; transition: background .15s; }
+        .ueb-satz:hover { background: var(--bg-tertiary); }
+        .ueb-satz.hat { border-bottom: 2px solid var(--border-color); }
+        .ueb-satz.aktiv { background: var(--bg-tertiary); box-shadow: inset 0 -2px 0 var(--accent-color); }
+        .ueb-verstehen { border: 1px solid var(--border-color); border-left: 3px solid var(--accent-color); border-radius: 8px; padding: 10px; margin-top: 10px; background: var(--bg-tertiary); }
+        .stk-w { cursor: pointer; border-bottom: 1px dotted transparent; }
+        .stk-w:hover { color: var(--accent-color); border-bottom-color: var(--accent-color); }
+        .fae-box { border: 1px solid var(--border-color); background: var(--bg-tertiary); border-radius: 8px; padding: 10px; margin-top: 8px; font-size: 13px; }
+        .fae-abschnitt { margin-top: 10px; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted); }
+        .fae-liste { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; margin-top: 4px; }
+        .fae-eintrag { border: 1px solid var(--border-color); border-radius: 6px; padding: 6px 8px; background: var(--bg-secondary); line-height: 1.35; }
+        .fae-eintrag.fae-ki { border-color: var(--accent-color); }
+        .fae-wort { font-weight: 700; cursor: pointer; }
+        .fae-wort:hover { color: var(--accent-color); text-decoration: underline; }
+        .fae-grund { font-size: 11px; color: var(--text-muted); background: var(--bg-tertiary); border-radius: 3px; padding: 0 4px; }
+        .fae-warum { color: var(--accent-color); font-size: 12px; margin-top: 2px; }
+        .fae-bsp { font-style: italic; color: var(--text-muted); font-size: 12px; margin-top: 2px; }
+        .tabs.sub { margin-top: -12px; border-bottom: 1px solid var(--border-color); gap: 2px; }
+        .tabs.sub .tab-btn { padding: 7px 14px; font-size: 13px; }
         .page-btn { padding: 6px 12px; background: var(--bg-secondary); border: 2px solid var(--border-color); border-radius: 5px; cursor: pointer; color: var(--text-muted); font-weight: 500; font-size: 13px; }
         .page-btn:hover { border-color: var(--accent-color); color: var(--accent-color); }
         .page-btn.active { background: var(--accent-color); color: white; border-color: var(--accent-color); }
@@ -282,6 +301,7 @@
             wkSprache: 'Deutsch',
             wkVorschlag: null,
             chatVerlauf: [],
+            uebAutoSatz: localStorage.getItem('mw-autosatz') !== '0',
             chatLaeuft: false,
             wkBereich: null,
             ki: {
@@ -335,7 +355,7 @@
             modal.classList.add('active');
         }
         
-        function closeModal() { document.getElementById('modal').classList.remove('active'); }
+        function closeModal() { document.getElementById('modal').classList.remove('active'); state.admNaechste = null; }
         
         // API
         function supabaseCall(endpoint, options) {
@@ -2010,18 +2030,24 @@
             f.offen = false; stkGruppenBauen(); render();
         }
 
+        // «ins Wörterbuch»: Maske sofort öffnen – mit dem Fundsatz als Beispielsatz
         function stkNeuesWortMerken(i) {
             var f = stk.funde[i]; if (!f) return;
             if (stk.neueWoerter.indexOf(f.wort) < 0) stk.neueWoerter.push(f.wort);
             f.offen = false; stkGruppenBauen(); render();
-            showToast('«' + f.wort + '» für das Wörterbuch vorgemerkt', 'success');
+            adminNeuerEintrag(f.wort, (f.satz || '').trim());
         }
 
+        // Alle vorgemerkten Wörter nacheinander erfassen (die Maske öffnet nach dem Speichern die nächste)
         function stkNeueWoerterAnlegen() {
             if (!stk.neueWoerter.length) { showToast('Nichts vorgemerkt', 'warning'); return; }
-            state.pruefText = stk.neueWoerter.join('\n');
-            showToast('Die vorgemerkten Wörter stehen im Prüfen-Feld – dort «Neues Wort» je Eintrag', 'success');
-            state.adminTab = 'pruefen'; render();
+            var wort = stk.neueWoerter[0];
+            var fund = stk.funde.filter(function(f) { return f.wort === wort; })[0];
+            state.admNaechste = function() {
+                stk.neueWoerter = stk.neueWoerter.filter(function(w) { return w !== wort; });
+                if (stk.neueWoerter.length) setTimeout(stkNeueWoerterAnlegen, 200);
+            };
+            adminNeuerEintrag(wort, fund ? (fund.satz || '').trim() : '');
         }
 
         /* ---------- Satz für Satz ---------- */
@@ -2147,10 +2173,10 @@
         function renderStueck() {
             var h = '<div class="wz-wrap">';
 
-            h += '<div class="wz-box"><h3>📄 Stück prüfen</h3>';
-            h += '<p class="wz-muted" style="margin-bottom:10px;">Ein ganzes Stück oder einen längeren Text laden, '
-               + 'Schreibweise und Wortschatz prüfen, blockweise oder Satz für Satz entscheiden – und als neue Datei speichern. '
-               + 'Das Original bleibt unangetastet.</p>';
+            h += '<div class="wz-box"><h3>✍️ Text oder Stück überarbeiten</h3>';
+            h += '<p class="wz-muted" style="margin-bottom:10px;">Einen Mundarttext laden oder einfügen. Die Prüfung findet Schreibweisen, die von deiner Hausnorm abweichen, '
+               + 'unbekannte Wörter und Germanismen – und blendet hochdeutsche Regieanweisungen aus. Satz für Satz gibt es dazu den Wörterbuch-Fächer, '
+               + '«Bunter?» für reichere Wörter, Nachfragen mit Recherche und den Weg ins Wörterbuch für neue Wörter. Am Schluss als neue Datei speichern; das Original bleibt unangetastet.</p>';
             h += '<div class="wz-row">';
             h += '<button class="btn" onclick="stkDateiWaehlen()">📂 Datei laden</button>';
             h += '<input type="file" id="stk-datei" accept=".docx,.odt,.html,.htm,.md,.txt,.rtf" style="display:none;" onchange="stkDateiGelesen(this)">';
@@ -2292,8 +2318,11 @@
                + '<button class="wz-mini grau" onclick="stkSpring(1)">weiter →</button>'
                + '<button class="wz-mini" onclick="stkNaechsterMitFund()">↷ nächste Fundstelle</button>'
                + '<span class="wz-muted">Satz ' + (stk.pos + 1) + ' von ' + l.length + ' · Bild ' + (a.bild || '–') + '</span></div>';
-            h += '<p style="font-size:15px;line-height:1.6;"><b>' + escHtml(a.sprecher || 'ohne Sprecherangabe') + ':</b> '
-               + escHtml(e.satz) + '</p>';
+            // Jedes Wort ist anklickbar → Fächer aus dem Wörterbuch
+            var satzHtml = escHtml(e.satz).replace(/[A-Za-zÄÖÜäöüéèàâê'’-]{3,}/g, function(w) {
+                return '<span class="stk-w" onclick="stkFaecher(\'' + w.replace(/'/g, '&#39;') + '\')">' + w + '</span>';
+            });
+            h += '<p style="font-size:15px;line-height:1.6;"><b>' + escHtml(a.sprecher || 'ohne Sprecherangabe') + ':</b> ' + satzHtml + '</p>';
             var idx = stkFundeZuSatz(stk.pos);
             if (!idx.length) h += '<p class="wz-muted">Keine Fundstelle in diesem Satz.</p>';
             idx.forEach(function(i) {
@@ -2308,7 +2337,190 @@
                 h += '<button class="wz-mini grau" onclick="stkFundVerwerfen(' + i + ')">stehen lassen</button>';
                 h += '</div>';
             });
+            // Werkzeuge zum Satz: Fächer, Bunter?, Nachfragen
+            h += '<div class="wz-row" style="margin-top:10px;border-top:1px solid var(--border-color);padding-top:8px;">'
+               + '<input type="text" class="input" id="stk-fae-eingabe" style="max-width:220px;" placeholder="Wort → Fächer" '
+               + 'onkeydown="if(event.key===\'Enter\')stkFaecher(this.value.trim())">'
+               + '<button class="wz-mini grau" onclick="stkFaecher(document.getElementById(\'stk-fae-eingabe\').value.trim())">📚 Fächer</button>';
+            if (kiBereit()) {
+                h += '<button class="wz-mini" onclick="stkBunt()"' + (stk.bunt && stk.bunt.laeuft ? ' disabled' : '') + '>🎨 Bunter?</button>'
+                   + '<button class="wz-mini grau" onclick="stkNachfrageBox()">💬 Nachfragen</button>'
+                   + '<button class="wz-mini grau" title="Diesen Absatz in der Feinprüfung mit KI-Urteil ansehen" onclick="stkZurFeinpruefung()">🔍 Feinprüfung</button>';
+            }
+            h += '<span class="wz-muted" style="font-size:12px;">Klick auf ein Wort im Satz öffnet den Fächer.</span></div>';
+            h += '<div id="stk-fae-box">' + stkFaecherHtml() + '</div>';
+            h += '<div id="stk-bunt-box">' + stkBuntHtml() + '</div>';
+            h += '<div id="stk-frage-box">' + stkNachfrageHtml() + '</div>';
             return h + '</div>';
+        }
+
+        /* ---------- Werkzeuge zum Satz (Überarbeiten) ---------- */
+
+        function stkAktSatz() {
+            var l = stkSatzListe(); if (!l.length) return null;
+            if (stk.pos >= l.length) stk.pos = l.length - 1;
+            return l[stk.pos];
+        }
+
+        function stkFaecher(wort) {
+            wort = String(wort || '').replace(/[^A-Za-zÄÖÜäöüéèàâê'’-]/g, '');
+            if (wort.length < 2) return;
+            stk.fae = { wort: wort, laeuft: true };
+            var box = document.getElementById('stk-fae-box'); if (box) box.innerHTML = stkFaecherHtml();
+            faecherSuche(wort, {}).then(function(f) {
+                f.laeuft = false; stk.fae = f;
+                var b = document.getElementById('stk-fae-box'); if (b) b.innerHTML = stkFaecherHtml();
+            }).catch(function(e) { stk.fae = null; showToast('Fächer: ' + e.message, 'error'); });
+        }
+
+        function stkFaecherKi() {
+            var f = stk.fae, e = stkAktSatz(); if (!f || f.laeuft || !e) return;
+            f.kiLaeuft = true; var b = document.getElementById('stk-fae-box'); if (b) b.innerHTML = stkFaecherHtml();
+            faecherKiAuswahl(f, e.satz).then(function(w) { f.ki = w; f.kiLaeuft = false; var b2 = document.getElementById('stk-fae-box'); if (b2) b2.innerHTML = stkFaecherHtml(); })
+                .catch(function(err) { f.kiLaeuft = false; showToast(err.message, 'error'); });
+        }
+
+        function stkFaecherHtml() {
+            var f = stk.fae; if (!f) return '';
+            var h = '<div class="fae-box"><b>Fächer zu «' + escHtml(f.wort) + '»</b>'
+                  + ' <button class="wz-mini grau" style="float:right;" onclick="stk.fae=null;document.getElementById(\'stk-fae-box\').innerHTML=\'\'">✕</button>';
+            if (f.laeuft) return h + '<div class="wz-muted">suche…</div></div>';
+            h += faecherHtml(f, { klick: 'stkFaecherEinsetzen(W)' });
+            h += '<div class="wz-row" style="margin-top:8px;">';
+            if ((f.treffer.length || f.redewendungen.length) && kiBereit() && !f.ki)
+                h += '<button class="wz-mini" onclick="stkFaecherKi()"' + (f.kiLaeuft ? ' disabled' : '') + '>' + (f.kiLaeuft ? '… wählt' : '✨ Welche passen hier?') + '</button>';
+            h += '<span class="wz-muted" style="font-size:12px;">Klick auf ein Wort ersetzt «' + escHtml(f.wort) + '» in diesem Absatz'
+               + (f.ausgang && f.ausgang.length ? '' : ' (falls es dort steht)') + '.</span></div></div>';
+            return h;
+        }
+
+        // Ein Fächer-Wort einsetzen: das Ausgangswort im aktuellen Absatz ersetzen
+        function stkFaecherEinsetzen(neu) {
+            var f = stk.fae, e = stkAktSatz(); if (!f || !e) return;
+            var n = stkErsetzen(e.abs, f.wort, neu);
+            if (n) {
+                stk.uebernommen += n; stk._satzCache = null;
+                stkBeschlossen(f.wort, neu);
+                showToast('«' + f.wort + '» → «' + neu + '» (' + n + '×)', 'success');
+                stk.fae = null; render();
+            } else {
+                if (navigator.clipboard) navigator.clipboard.writeText(neu);
+                showToast('«' + f.wort + '» steht so nicht im Absatz – «' + neu + '» in die Zwischenablage kopiert', 'warning');
+            }
+        }
+
+        // «Bunter?»: die KI nennt blasse Wörter im Satz, der Fächer holt die Alternativen aus dem Wörterbuch
+        function stkBunt() {
+            var e = stkAktSatz(); if (!e) return;
+            if (!kiBereit()) { showToast('Kein API-Schlüssel – siehe Reiter KI', 'error'); return; }
+            stk.bunt = { satz: e.satz, laeuft: true, punkte: [] };
+            var b = document.getElementById('stk-bunt-box'); if (b) b.innerHTML = stkBuntHtml();
+            var sys = kiRegelPrompt() + '\n\nAUFGABE: Ein Mundart-Autor will seinen Satz reicher machen. Nenne bis zu 4 Wörter oder Wendungen im Satz, '
+                + 'die blass, allgemein oder hochdeutsch gefärbt sind und für die die Mundart farbigere Möglichkeiten hat. Zu jedem: das Wort, wie es im Satz steht, '
+                + 'seine hochdeutsche Bedeutung in EINEM Wort (Grundform, damit man im Wörterbuch danach suchen kann) und ein Halbsatz, warum. '
+                + 'Ist der Satz schon gut, gib ein leeres Array. Antworte NUR als JSON-Array: [{"wort":"…","bedeutung":"…","warum":"…"}]';
+            kiFrage(sys, 'SATZ: ' + e.satz, 500, false).then(function(a) {
+                var arr = kiJson(a); if (!Array.isArray(arr)) arr = [];
+                stk.bunt.punkte = arr.filter(function(x) { return x && x.wort; }).slice(0, 4).map(function(x) {
+                    return { wort: String(x.wort), bedeutung: String(x.bedeutung || ''), warum: String(x.warum || ''), faecher: null };
+                });
+                stk.bunt.laeuft = false;
+                var b2 = document.getElementById('stk-bunt-box'); if (b2) b2.innerHTML = stkBuntHtml();
+                // Fächer für jeden Punkt nachladen (Ausgang: das Mundartwort; sonst die deutsche Bedeutung)
+                stk.bunt.punkte.forEach(function(pt, i) {
+                    faecherSuche(pt.wort, {}).then(function(f) {
+                        if (!f.treffer.length && !f.redewendungen.length && pt.bedeutung) return faecherSuche(pt.bedeutung, { nurDeutsch: true, schonGrundform: true });
+                        return f;
+                    }).then(function(f) {
+                        pt.faecher = f;
+                        var b3 = document.getElementById('stk-bunt-box'); if (b3) b3.innerHTML = stkBuntHtml();
+                    }).catch(function() {});
+                });
+            }).catch(function(err) { stk.bunt.laeuft = false; showToast(err.message, 'error'); });
+        }
+
+        function stkBuntHtml() {
+            var b = stk.bunt; if (!b) return '';
+            var h = '<div class="fae-box"><b>🎨 Bunter?</b> <button class="wz-mini grau" style="float:right;" onclick="stk.bunt=null;document.getElementById(\'stk-bunt-box\').innerHTML=\'\'">✕</button>';
+            if (b.laeuft) return h + '<div class="wz-muted">die KI liest den Satz…</div></div>';
+            if (!b.punkte.length) return h + '<div class="wz-muted" style="margin-top:6px;">Die KI findet nichts Blasses – der Satz sitzt.</div></div>';
+            b.punkte.forEach(function(pt, i) {
+                h += '<div style="margin-top:8px;border-top:1px solid var(--border-color);padding-top:6px;">'
+                   + '<b>' + escHtml(pt.wort) + '</b>' + (pt.bedeutung ? ' <span class="wz-muted">(' + escHtml(pt.bedeutung) + ')</span>' : '')
+                   + (pt.warum ? ' – <span class="wz-muted">' + escHtml(pt.warum) + '</span>' : '');
+                if (!pt.faecher) h += '<div class="wz-muted">suche im Wörterbuch…</div>';
+                else {
+                    var alle = pt.faecher.treffer.concat(pt.faecher.redewendungen);
+                    if (!alle.length) h += '<div class="wz-muted">nichts Passendes im Wörterbuch</div>';
+                    else {
+                        h += '<div style="margin-top:4px;line-height:2;">';
+                        alle.slice(0, 12).forEach(function(t) {
+                            var bb = escHtml(t.begriff).replace(/'/g, '&#39;');
+                            h += '<span class="fae-wort" style="border:1px solid var(--border-color);border-radius:4px;padding:1px 6px;margin-right:4px;" '
+                               + 'title="' + escHtml(String(t.bedeutung || '').slice(0, 100)) + '" onclick="stkBuntEinsetzen(' + i + ',\'' + bb + '\')">' + escHtml(t.begriff) + '</span>';
+                        });
+                        h += '</div>';
+                    }
+                }
+                h += '</div>';
+            });
+            return h + '</div>';
+        }
+
+        function stkBuntEinsetzen(i, neu) {
+            var b = stk.bunt, e = stkAktSatz(); if (!b || !b.punkte[i] || !e) return;
+            var alt = b.punkte[i].wort;
+            var n = stkErsetzen(e.abs, alt, neu);
+            if (n) { stk.uebernommen += n; stk._satzCache = null; stkBeschlossen(alt, neu); showToast('«' + alt + '» → «' + neu + '»', 'success'); stk.bunt = null; render(); }
+            else { if (navigator.clipboard) navigator.clipboard.writeText(neu); showToast('Nicht ersetzt – «' + neu + '» kopiert', 'warning'); }
+        }
+
+        // Nachfragen zum Satz: kurzes Gespräch mit Recherche
+        function stkNachfrageBox() {
+            if (!stk.frage) stk.frage = { verlauf: [], laeuft: false };
+            var b = document.getElementById('stk-frage-box'); if (b) b.innerHTML = stkNachfrageHtml();
+            var el = document.getElementById('stk-frage-eingabe'); if (el) el.focus();
+        }
+
+        function stkNachfrageHtml() {
+            var q = stk.frage; if (!q) return '';
+            var h = '<div class="fae-box"><b>💬 Nachfragen zum Satz</b> <button class="wz-mini grau" style="float:right;" onclick="stk.frage=null;document.getElementById(\'stk-frage-box\').innerHTML=\'\'">✕</button>';
+            q.verlauf.forEach(function(m) {
+                h += '<div style="margin-top:6px;' + (m.role === 'user' ? 'font-weight:600;' : 'line-height:1.5;') + '">' + (m.role === 'user' ? '▸ ' + escHtml(m.content) : kiMarkdown(m.content)) + '</div>';
+            });
+            if (q.laeuft) h += '<div class="wz-muted">…</div>';
+            h += '<div class="wz-row" style="margin-top:8px;"><input type="text" class="input" id="stk-frage-eingabe" style="flex:1;" '
+               + 'placeholder="z. B. Gibt es dafür ein Bild? Woher kommt das Wort? Ist das ein Germanismus?" onkeydown="if(event.key===\'Enter\')stkNachfrageSenden()">'
+               + '<button class="wz-mini" onclick="stkNachfrageSenden()"' + (q.laeuft ? ' disabled' : '') + '>Fragen</button></div></div>';
+            return h;
+        }
+
+        function stkNachfrageSenden() {
+            var el = document.getElementById('stk-frage-eingabe'); var t = el ? el.value.trim() : '';
+            var e = stkAktSatz(); if (!t || !e || !stk.frage) return;
+            if (!kiBereit()) { showToast('Kein API-Schlüssel – siehe Reiter KI', 'error'); return; }
+            stk.frage.verlauf.push({ role: 'user', content: t }); stk.frage.laeuft = true;
+            var b = document.getElementById('stk-frage-box'); if (b) b.innerHTML = stkNachfrageHtml();
+            var sys = kiRegelPrompt() + '\n\nROLLE: Du bist Gesprächspartner eines erfahrenen Mundart-Autors und -Übersetzers (Luzern/Aargau/Solothurn/Bern). '
+                + 'Er arbeitet an diesem Satz:\n«' + e.satz + '»\n'
+                + 'Beantworte seine Fragen knapp und sachlich in Schweizer Hochdeutsch (nie ß), Mundartzitate in «». Recherchiere im Netz, wenn es um Herkunft, Realien oder Belege geht, und sag, worauf du dich stützt. '
+                + 'Keine Belehrungen über Mundart, keine ungefragten Korrekturen. Wenn du ein anderes Wort vorschlägst, nenne mehrere und sag, was sie unterscheidet.';
+            var msgs = stk.frage.verlauf.map(function(m) { return { role: m.role, content: m.content }; });
+            kiFrageVerlauf(sys, msgs, 900, true).then(function(a) {
+                stk.frage.verlauf.push({ role: 'assistant', content: a }); stk.frage.laeuft = false;
+                var b2 = document.getElementById('stk-frage-box'); if (b2) b2.innerHTML = stkNachfrageHtml();
+                var el2 = document.getElementById('stk-frage-eingabe'); if (el2) el2.focus();
+            }).catch(function(err) { stk.frage.laeuft = false; showToast(err.message, 'error'); var b3 = document.getElementById('stk-frage-box'); if (b3) b3.innerHTML = stkNachfrageHtml(); });
+        }
+
+        // Den Absatz des aktuellen Satzes in die Feinprüfung (Regeln + KI-Urteil + Chat) geben
+        function stkZurFeinpruefung() {
+            var e = stkAktSatz(); if (!e) return;
+            var a = stk.abs[e.abs];
+            state.pruefText = stkRedeText(a).trim();
+            state.pruefZurueck = { quelle: 'stueck', abs: e.abs };
+            state.adminTab = 'pruefen'; render();
+            setTimeout(function() { pruefText(); }, 50);
         }
 
         /* ═══════════ Germanismen im Stück (eigene Prüfung, KI) ═══════════ */
@@ -2322,7 +2534,7 @@
                 var t = stkRedeText(a).trim();
                 if (!t) return;
                 stkSaetze(t).forEach(function(sz) {
-                    if (sz.length > 25 && regelIstRegie(sz)) return;   // hochdeutsche Sätze auslassen
+                    if (regelIstHochdeutsch(sz)) return;   // hochdeutsche Sätze (Regieanweisungen) auslassen
                     teile.push({ abs: a.nr, satz: sz.trim() });
                 });
             });
@@ -3660,7 +3872,7 @@
                 h += '<div class="wz-row" style="margin-bottom:10px;">';
                 if (nF + nA > 0) h += '<button class="btn" onclick="pruefAlleUebernehmen()">✓ Alle ' + (nF+nA) + ' Korrekturen übernehmen</button>';
                 if (pruefFunde.length && kiBereit()) h += '<button class="wz-mini grau" onclick="pruefKiPruefung()"' + (state.pruefKiLaeuft ? ' disabled' : '') + '>🤖 ' + (state.pruefKiUrteile ? 'KI-Urteil erneuern' : 'KI-Urteil einholen') + '</button>';
-                if (state.pruefZurueck) h += '<button class="btn" style="background:var(--bg-tertiary);color:var(--text-primary);" onclick="pruefZurueckUebernehmen()">↩ Geprüften Text in die Übersetzung übernehmen</button>';
+                if (state.pruefZurueck) h += '<button class="btn" style="background:var(--bg-tertiary);color:var(--text-primary);" onclick="pruefZurueckUebernehmen()">↩ Geprüften Text ' + (state.pruefZurueck.quelle === 'stueck' ? 'ins Stück' : 'in die Übersetzung') + ' übernehmen</button>';
                 h += '</div>';
                 h += '<div class="wz-result">' + e.html + '</div></div>';
 
@@ -3798,6 +4010,38 @@
         /* ---- Rückweg in die Übersetzung ---- */
         function pruefZurueckUebernehmen() {
             var z = state.pruefZurueck;
+            // Rückweg ins Stück: geprüften Text in den Absatz zurückschreiben (Sprechername bleibt)
+            if (z && z.quelle === 'stueck') {
+                var ab = stk.abs[z.abs];
+                if (!ab) { showToast('Absatz nicht mehr gefunden', 'error'); return; }
+                var neuText = (state.pruefText || '').trim();
+                // Die Zahl der Runs bleibt (der DOCX-Rückschreiber ordnet nach Index):
+                // Sprecherkopf und kursive Regie bleiben stehen, der erste Redelauf bekommt den neuen Text, die übrigen werden leer.
+                if (!ab.runs.length) ab.runs = [{ text: ab.text || '' }];
+                var gesetzt = false;
+                ab.runs.forEach(function(r, i) {
+                    var istKopf = false;
+                    if (i === 0 && r.fett && r.text.indexOf(':') >= 0) {
+                        var rest = r.text.slice(r.text.indexOf(':') + 1);
+                        r.text = r.text.slice(0, r.text.indexOf(':') + 1) + (rest.trim() ? ' ' + neuText : ' ');
+                        if (rest.trim()) gesetzt = true;
+                        istKopf = true;
+                    } else if (i === 0 && !r.fett && ab.sprecher) {
+                        var ci = r.text.indexOf(':');
+                        if (ci >= 0 && ci < ab.sprecher.length + 3) { r.text = r.text.slice(0, ci + 1) + ' ' + neuText; gesetzt = true; istKopf = true; }
+                    }
+                    if (istKopf || r.kursiv) return;
+                    if (!gesetzt) { r.text = (i > 0 && !/\s$/.test(ab.runs[i - 1].text) ? ' ' : '') + neuText; gesetzt = true; }
+                    else r.text = '';
+                });
+                if (!gesetzt) ab.runs.push({ text: ' ' + neuText });
+                ab.text = ab.runs.map(function(r) { return r.text; }).join('');
+                stk._satzCache = null; stk.uebernommen++;
+                state.pruefZurueck = null;
+                state.adminTab = 'stueck'; stk.ansicht = 'satz'; render();
+                showToast('✓ Absatz im Stück ersetzt', 'success');
+                return;
+            }
             if (!z || !state.uebProjekt) { showToast('Kein Übersetzungs-Absatz gemerkt', 'warning'); return; }
             var k = state.uebProjekt.kapitel[z.kap];
             var a = k && k.absaetze[z.abs];
@@ -4043,125 +4287,113 @@
         }
 
         /* ---- KI-Textprüfung ---- */
-        function kiTextPruefen() {
-            var t = (document.getElementById('ki-text') || {}).value || '';
-            if (!t.trim()) { showToast('Bitte Text eingeben', 'warning'); return; }
-            if (!kiBereit()) { showToast('Kein API-Schlüssel – siehe Einstellungen', 'error'); return; }
-            state.pruefKiText = t; state.kiLaeuft = true; state.kiAntwort = ''; render();
+        // (Die frühere «Text mit KI prüfen»-Funktion ist in den Reiter «Überarbeiten» aufgegangen.)
 
-            // Maschinenbefund als Grundlage mitgeben
-            var befund = [];
-            t.split('\n').forEach(function(z) {
-                if (state.pruefRegie !== false && regelIstRegie(z)) return;
-                var rest = z.replace(/^[A-ZÄÖÜ][A-ZÄÖÜa-zäöü\s.]{0,24}:/, '');
-                rest.split(/[^A-Za-zÄÖÜäöüßé'’´`-]+/).forEach(function(w) {
-                    if (!w || w.length < 2) return;
-                    var f = regelPruefeWort(w);
-                    if (f.length && f[0].vorschlag && f[0].vorschlag !== w)
-                        befund.push(w + ' → ' + f[0].vorschlag + ' [' + f[0].regel + ']');
-                });
-            });
-            var uniq = [];
-            befund.forEach(function(b) { if (uniq.indexOf(b) < 0) uniq.push(b); });
+        /* ═══════════ SCHREIBWEISEN-PROFIL ═══════════
+           Aus dem ganzen Wörterbuch (Stichwörter, Partizipien, Beispielsätze) wird gezählt,
+           wie der Autor tatsächlich schreibt. Das Profil geht als erste Instanz in die
+           KI-Maske für neue Wörter und steht im Reiter «Wörterbuch › Neues Wort». */
+        var PROFIL_PAARE = [
+            // [Bezeichnung, Muster A, Name A, Muster B, Name B, Quelle: 'b' Begriff / 's' Beispielsatz / 'n' Nebenform / 'v' Verben]
+            ['Langes i', /ii/, 'ii', /y/, 'y', 'b'],
+            ['Endung -lech/-lich', /lech$/, '-lech', /lich$/, '-lich', 'b'],
+            ['Infinitiv', /[^e]e$/, '-e (mache)', /en$/, '-en (machen)', 'v'],
+            ['Partizip', /^g[^aeiouäöü]/, 'g- (gmacht)', /^ge/, 'ge- (gemacht)', 'n'],
+            ['Zwielaut eu/äu', /öi/, 'öi (nöi)', /(eu|äu)/, 'eu/äu', 'b'],
+            ['st im Wortinnern', /[aeiouäöü]scht/, 'scht (Fänschter)', /[aeiouäöü]st/, 'st', 'b'],
+            ['nicht', /(?<![a-zäöüß])nid(?![a-zäöüß])/, 'nid', /(?<![a-zäöüß])(ned|nöd|nöt)(?![a-zäöüß])/, 'ned/nöd', 's'],
+            ['gewesen', /(?<![a-zäöüß])gsi(?![a-zäöüß])/, 'gsi', /(?<![a-zäöüß])gsii(?![a-zäöüß])/, 'gsii', 's'],
+            ['klein', /(?<![a-zäöüß])chli(?![a-zäöüß])/, 'chli', /(?<![a-zäöüß])chlii(?![a-zäöüß])/, 'chlii', 's'],
+            ['uns', /(?<![a-zäöüß])üs(?![a-zäöüß])/, 'üs', /(?<![a-zäöüß])(öis|eus)(?![a-zäöüß])/, 'öis/eus', 's'],
+            ['jetzt', /(?<![a-zäöüß])jetz(?![a-zäöüß])/, 'jetz', /(?<![a-zäöüß])(jetzt|itz)(?![a-zäöüß])/, 'jetzt/itz', 's'],
+            ['ich (unbetont)', /(?<![a-zäöüß])i(?![a-zäöüß])/, 'i', /(?<![a-zäöüß])ich(?![a-zäöüß])/, 'ich', 's'],
+            ['wir', /(?<![a-zäöüß])mir(?![a-zäöüß])/, 'mir', /(?<![a-zäöüß])mer(?![a-zäöüß])/, 'mer', 's'],
+            ['heute', /(?<![a-zäöüß])hüt(?![a-zäöüß])/, 'hüt', /(?<![a-zäöüß])(höt|hüüt)(?![a-zäöüß])/, 'höt/hüüt', 's'],
+            ['neu', /(?<![a-zäöüß])nöi(?![a-zäöüß])/, 'nöi', /(?<![a-zäöüß])(neu|nöu)(?![a-zäöüß])/, 'neu/nöu', 's'],
+            ['ist', /(?<![a-zäöüß])isch(?![a-zäöüß])/, 'isch', /(?<![a-zäöüß])(esch|ischt)(?![a-zäöüß])/, 'esch/ischt', 's']
+        ];
 
-            var sys = kiRegelPrompt() + '\n\n'
-              + 'AUFGABE: Prüfe den Mundarttext auf Verstösse gegen die obigen Regeln.\n\n'
-              + 'STRENGE AUSGABE-VORSCHRIFTEN:\n'
-              + '1. Liste NUR echte Verstösse. Ein Wort, das korrekt ist, gehört NICHT in die Tabelle.\n'
-              + '2. Der Vorschlag muss sich vom Wort UNTERSCHEIDEN. Wenn du nichts zu ändern hast, lass das Wort weg.\n'
-              + '3. Schreibe in der Spalte «Regel» den Regelnamen in eckigen Klammern, z.B. [st-Anfang]. Niemals eine Nummer.\n'
-              + '4. Die Spalte «Vorschlag» enthält NUR das korrigierte Wort, ohne Kommentar und ohne Klammerzusätze.\n'
-              + '5. Alles Unsichere, Zweifelhafte oder Erklärungsbedürftige kommt NICHT in die Tabelle, sondern unter «Hinweise».\n'
-              + '6. Ignoriere: hochdeutsche Regieanweisungen, Sprechernamen, Eigennamen, Ortsnamen und Fremdwörter.\n'
-              + '7. Wenn ein Wort in verschiedenen Dialekten unterschiedlich lautet, ist das KEIN Verstoss.\n'
-              + '8. Denk zuerst nach, schreib dann die Tabelle. Gib GENAU EINE Tabelle aus. '
-              + 'Korrigiere dich nicht nachträglich mit einer zweiten Tabelle – überlege vorher, was hineingehört.\n'
-              + '9. Rate nicht. Wenn du nicht sicher bist, welches Wort gemeint ist, gehört es unter «Hinweise» und nicht in die Tabelle.\n\n'
-              + 'FORMAT:\n'
-              + '## Regelverstösse\n'
-              + '| Wort | Regel | Vorschlag |\n'
-              + '(nur echte Verstösse; wenn keine, schreibe stattdessen: «Keine Regelverstösse gefunden.»)\n\n'
-              + '## Hinweise\n'
-              + '(kurze Liste der Zweifelsfälle mit Begründung; wenn keine, weglassen)';
-
-            var user = 'TEXT:\n' + t;
-            if (uniq.length) user += '\n\n---\nDie regelbasierte Vorprüfung hat folgende Kandidaten gefunden. '
-              + 'Prüfe sie kritisch (manche können falsch sein) und ergänze, was ihr entgangen ist:\n' + uniq.join('\n');
-
-            kiFrage(sys, user, 3000, false).then(function(a) {
-                state.kiAntwort = kiTabelleSaeubern(a); state.kiLaeuft = false; render();
-            }).catch(function(e) {
-                state.kiLaeuft = false; state.kiAntwort = '⚠️ ' + e.message; render();
-            });
-        }
-
-        /* ---- In welcher Sprache welches Feld geschrieben wird ---- */
-        var KI_SPRACHREGEL =
-            'SPRACHE DER FELDER – das ist streng zu beachten:\n'
-          + '- In MUNDART geschrieben werden nur: begriff, nebenform, beispielsatz.\n'
-          + '- In HOCHDEUTSCH geschrieben werden: bedeutung, bemerkung, synonyme, wortart, kategorie.\n'
-          + '  Die Bemerkung ist ein redaktioneller Kommentar und steht IMMER in Hochdeutsch, nie in Mundart. '
-          + 'Zitierte Mundartwendungen darin stehen in «Guillemets» und dürfen Mundart sein.\n'
-          + '- reim und nebenform_reim sind blosse Lautfolgen und folgen der Mundartschreibung.\n'
-          + '- Das Hochdeutsch ist SCHWEIZER Hochdeutsch: nie ß, immer ss (heisst, gross, äusserst, ausserordentlich, '
-          + 'wahrheitsgemäss, Strasse, dass). Als Anführungszeichen «Guillemets». Das gilt ausnahmslos in allen Feldern.\n\n';
-
-        /* ---- Aufräumen nach der KI ----
-           Die KI listet manchmal Wörter auf, bei denen Wort und Vorschlag gleich sind,
-           und hängt dann eine zweite, korrigierte Tabelle an. Beides wird hier entfernt,
-           damit in der Tabelle nur echte Änderungen stehen. */
-        function kiTabelleSaeubern(text) {
-            if (!text) return text;
-            var zeilen = String(text).split('\n');
-            var raus = [], gesehen = {}, imBlock = false, blockKopf = false;
-            zeilen.forEach(function(z) {
-                var t = z.trim();
-                var istZeile = t.indexOf('|') === 0 && t.lastIndexOf('|') > 0;
-                if (!istZeile) { imBlock = false; blockKopf = false; raus.push(z); return; }
-                var sp = t.replace(/^\||\|$/g, '').split('|');
-                if (sp.length < 3) { raus.push(z); return; }
-                var wort = sp[0].trim(), vor = sp[2].trim().replace(/\*\*/g, '');
-                if (!imBlock) { imBlock = true; blockKopf = true; raus.push(z); return; }   // Kopfzeile
-                if (blockKopf && /^[\s|:-]+$/.test(t.replace(/\|/g, ''))) { blockKopf = false; raus.push(z); return; }
-                blockKopf = false;
-                if (!wort || !vor) return;
-                if (wort === vor) return;                                   // kein Unterschied → weg
-                if (vor.toLowerCase() === 'kein fehler' || vor === '–' || vor === '-') return;
-                var k = wort.toLowerCase() + '→' + vor.toLowerCase();
-                if (gesehen[k]) return;                                     // Wiederholung aus der zweiten Tabelle
-                gesehen[k] = 1;
-                raus.push(z);
-            });
-            // Zweiter Durchgang: leer gewordene Tabellen und ihre Überschriften entfernen
-            var end = [], i = 0;
-            while (i < raus.length) {
-                var t2 = raus[i].trim();
-                if (t2.indexOf('|') === 0) {
-                    var j = i, daten = 0;
-                    while (j < raus.length && raus[j].trim().indexOf('|') === 0) {
-                        var zt = raus[j].trim();
-                        if (!/^\|[\s|:-]+\|$/.test(zt) && j > i) daten++;
-                        j++;
-                    }
-                    if (daten === 0) {
-                        // Überschrift und «Korrigierte Tabelle» davor mitnehmen
-                        while (end.length && !end[end.length - 1].trim()) end.pop();
-                        if (end.length && /^#{1,4} /.test(end[end.length - 1].trim())) end.pop();
-                        while (end.length && !end[end.length - 1].trim()) end.pop();
-                        if (end.length && /^\**Korrigierte Tabelle/i.test(end[end.length - 1].trim())) end.pop();
-                        i = j;
-                        continue;
-                    }
-                    for (; i < j; i++) end.push(raus[i]);
-                    continue;
-                }
-                if (/^\**Korrigierte Tabelle:?\**$/i.test(t2)) { i++; continue; }
-                end.push(raus[i]); i++;
+        function profilLaden(neu) {
+            if (!neu) {
+                try { var c = JSON.parse(localStorage.getItem('mw-profil') || 'null'); if (c && c.zeilen && Date.now() - c.zeit < 7 * 86400000) { state.profil = c; return Promise.resolve(c); } } catch (e) {}
             }
-            return end.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+            var alle = [], von = 0, schritt = 1000;
+            function batch() {
+                return supabaseCall('woerter?select=begriff,wortart,nebenform,beispielsatz&order=id.asc&limit=' + schritt + '&offset=' + von).then(function(d) {
+                    d = d || []; alle = alle.concat(d); von += schritt;
+                    return d.length === schritt ? batch() : alle;
+                });
+            }
+            return batch().then(function(rows) {
+                var zeilen = [];
+                PROFIL_PAARE.forEach(function(pp) {
+                    var a = 0, b = 0;
+                    rows.forEach(function(r) {
+                        var t = '';
+                        if (pp[5] === 'b') t = String(r.begriff || '').toLowerCase();
+                        else if (pp[5] === 'v') { if (!/^verb/i.test(r.wortart || '')) return; t = String(r.begriff || '').toLowerCase(); }
+                        else if (pp[5] === 'n') t = String(r.nebenform || '').toLowerCase();
+                        else t = String(r.beispielsatz || '').toLowerCase();
+                        if (!t) return;
+                        if (pp[1].test(t)) a++;
+                        if (pp[3].test(t)) b++;
+                    });
+                    if (a + b < 5) return;
+                    var gew = a >= b ? pp[2] : pp[4], andere = a >= b ? pp[4] : pp[2];
+                    zeilen.push({ was: pp[0], gewohnt: gew, n1: Math.max(a, b), andere: andere, n2: Math.min(a, b), klar: Math.max(a, b) >= 3 * Math.max(1, Math.min(a, b)) });
+                });
+                var prof = { zeit: Date.now(), n: rows.length, zeilen: zeilen };
+                state.profil = prof;
+                try { localStorage.setItem('mw-profil', JSON.stringify(prof)); } catch (e) {}
+                return prof;
+            });
         }
 
-        /* ---- KI füllt alle Felder eines Wortes ---- */
+        // Als Prompt-Text für die KI
+        function profilPromptText() {
+            var pr = state.profil; if (!pr || !pr.zeilen || !pr.zeilen.length) return '';
+            var z = pr.zeilen.map(function(x) {
+                return '- ' + x.was + ': ' + x.gewohnt + ' (' + x.n1 + '×)' + (x.n2 ? ', selten ' + x.andere + ' (' + x.n2 + '×)' : '');
+            }).join('\n');
+            return '\n\nSCHREIBPROFIL DES AUTORS (aus ' + pr.n + ' Wörterbucheinträgen gezählt – so schreibt er tatsächlich; bei Zweifel gilt das Profil, '
+                 + 'besonders im beispielsatz):\n' + z + '\n';
+        }
+
+        function profilBoxHtml() {
+            var pr = state.profil;
+            var h = '<div class="wz-box"><h3>🖋 Schreibweisen-Profil</h3>';
+            h += '<p class="wz-muted" style="margin-bottom:8px;">Aus dem Wörterbuch gezählt, wie du schreibst. Die KI bekommt das Profil beim Ausfüllen neuer Wörter als erste Instanz.</p>';
+            if (!pr) {
+                h += '<div class="wz-row"><button class="btn" onclick="profilLaden(true).then(render)">Profil berechnen</button><span class="wz-muted">liest das ganze Wörterbuch einmal ein (ein paar Sekunden)</span></div>';
+                setTimeout(function() { profilLaden(false).then(function(p2) { if (p2 && state.adminTab === 'neu') render(); }).catch(function() {}); }, 0);
+            } else {
+                h += '<table style="font-size:13px;border-collapse:collapse;">';
+                pr.zeilen.forEach(function(x) {
+                    h += '<tr><td style="padding:3px 10px 3px 0;color:var(--text-muted);">' + escHtml(x.was) + '</td>'
+                       + '<td style="padding:3px 10px 3px 0;"><b>' + escHtml(x.gewohnt) + '</b> <span class="wz-muted">' + x.n1 + '×</span></td>'
+                       + '<td style="padding:3px 0;" class="wz-muted">' + (x.n2 ? escHtml(x.andere) + ' ' + x.n2 + '×' : '') + (x.klar ? '' : ' <span title="beide Formen häufig">⚖︎</span>') + '</td></tr>';
+                });
+                h += '</table>';
+                h += '<div class="wz-row" style="margin-top:8px;"><button class="wz-mini grau" onclick="profilLaden(true).then(render)">↻ neu berechnen</button>'
+                   + '<span class="wz-muted" style="font-size:12px;">Stand: ' + new Date(pr.zeit).toLocaleDateString('de-CH') + ' · ' + pr.n + ' Einträge</span></div>';
+            }
+            return h + '</div>';
+        }
+
+        // Ähnlich geschriebene bestehende Einträge zum getippten Begriff (Anfang oder Ende gleich)
+        function admAehnlicheSuche(begriff) {
+            var b = String(begriff || '').toLowerCase().replace(/[^a-zäöüéè-]/g, '');
+            if (b.length < 4) return Promise.resolve([]);
+            var teile = ['begriff.ilike.' + encodeURIComponent(b.slice(0, 4) + '*')];
+            if (b.length >= 5) teile.push('begriff.ilike.' + encodeURIComponent('*' + b.slice(-4)));
+            return supabaseCall('woerter?select=id,begriff,wortart,nebenform,beispielsatz&or=(' + teile.join(',') + ')&limit=40').then(function(d) {
+                d = (d || []).filter(function(t) { return String(t.begriff || '').toLowerCase() !== b; });
+                d.forEach(function(t) { t._d = pruefAbstand ? pruefAbstand(b, String(t.begriff || '').toLowerCase(), 6) : 9; });
+                d.sort(function(x, y) { return x._d - y._d; });
+                return d.slice(0, 6);
+            }).catch(function() { return []; });
+        }
+
         function kiFelderFuellen(begriff, zielId) {
             if (!kiBereit()) { showToast('Kein API-Schlüssel – siehe Einstellungen', 'error'); return; }
             begriff = (begriff || '').trim();
@@ -4183,7 +4415,8 @@
               + '- bemerkung: nur bei Bedarf (Herkunft, Eigenname, Fremdwort, regionale Variante), sonst leer.\n'
               + '- kategorie: genau eine aus dieser Liste: ' + kats + '\n'
               + '- nebenform: nur bei Verben das Partizip II, sonst leer.\n'
-              + '- nebenform_reim: Reim des Partizips, sonst leer.';
+              + '- nebenform_reim: Reim des Partizips, sonst leer.'
+              + profilPromptText();
             var satzDa = ((document.getElementById((zielId || 'adm_') + 'beispielsatz') || {}).value || '').trim();
             var frage = 'Mundartwort: ' + begriff;
             if (satzDa) frage += '\n\nDas Wort stammt aus einem geprüften Text. Verwende als beispielsatz DIESEN Satz '
@@ -4331,77 +4564,6 @@
         }
 
         /* ---- Korrigierten Text aus der KI-Tabelle erzeugen ---- */
-        function kiKorrekturenLesen() {
-            var a = state.kiAntwort || '';
-            var paare = [];
-            a.split('\n').forEach(function(z) {
-                var t = z.trim();
-                if (t.indexOf('|') !== 0) return;
-                var sp = t.replace(/^\||\|$/g, '').split('|');
-                if (sp.length < 3) return;
-                var wort = sp[0].trim();
-                var vor  = sp[2].trim().replace(/^\*\*|\*\*$/g, '');
-                if (!wort || !vor) return;
-                if (/^wort$/i.test(wort)) return;
-                if (/^[-: ]+$/.test(wort)) return;
-                if (wort === vor) return;
-                if (/[ ,;(]/.test(vor) && vor.split(' ').length > 3) return;   // Kommentar statt Wort
-                var da = false;
-                paare.forEach(function(p) { if (p[0] === wort) da = true; });
-                if (!da) paare.push([wort, vor]);
-            });
-            return paare;
-        }
-
-        // Gross-/Kleinschreibung des Originals berücksichtigen
-        function kiKasus(orig, neu) {
-            if (!orig || !neu) return neu;
-            var c = orig.charAt(0);
-            var gross = (c === c.toUpperCase() && c !== c.toLowerCase());
-            if (gross) return neu.charAt(0).toUpperCase() + neu.slice(1);
-            if (/^[DSZ]\s/.test(neu)) return neu.charAt(0).toLowerCase() + neu.slice(1);  // abgetrennter Artikel
-            return neu;
-        }
-
-        function kiKorrekturenAnwenden() {
-            var t = state.pruefKiText || '';
-            if (!t.trim()) { showToast('Kein Text vorhanden', 'warning'); return; }
-            var paare = kiKorrekturenLesen();
-            if (!paare.length) { showToast('Keine anwendbaren Korrekturen gefunden', 'warning'); return; }
-            var n = 0;
-            paare.forEach(function(p) {
-                var wort = p[0], vor = p[1];
-                var esc = wort.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                var vorne = /^[A-Za-zÄÖÜäöüß]/.test(wort) ? '(^|[^A-Za-zÄÖÜäöüß])' : '()';
-                var hinten = /[A-Za-zÄÖÜäöüß]$/.test(wort) ? '(?![A-Za-zÄÖÜäöüß])' : '';
-                var re = new RegExp(vorne + esc + hinten, 'gi');
-                t = t.replace(re, function(all, pre) {
-                    var orig = all.slice((pre || '').length);
-                    n++;
-                    return (pre || '') + kiKasus(orig, vor);
-                });
-            });
-            state.kiKorrigiert = t;
-            state.kiAnzahl = n;
-            render();
-            showToast(n + ' Stellen korrigiert', 'success');
-        }
-
-        function kiKorrigiertKopieren() {
-            var t = state.kiKorrigiert || '';
-            if (navigator.clipboard) navigator.clipboard.writeText(t).then(function() { showToast('Korrigierter Text kopiert', 'success'); });
-            else showToast('Kopieren nicht möglich', 'error');
-        }
-
-        function kiKorrigiertUebernehmen() {
-            if (!state.kiKorrigiert) return;
-            state.pruefKiText = state.kiKorrigiert;
-            state.kiKorrigiert = null;
-            state.kiAntwort = '';
-            render();
-            showToast('Text ersetzt – du kannst erneut prüfen', 'success');
-        }
-
         function renderKI() {
             var k = state.ki;
             var h = '<div class="wz-wrap">';
@@ -4449,36 +4611,8 @@
             if (BRUECKE.da) h += '</div></details>';
             h += '</div>';
 
-            // --- Textprüfung mit KI ---
-            h += '<div class="wz-box"><h3>🤖 Text mit KI prüfen</h3>';
-            h += '<textarea class="wz-ta" id="ki-text" placeholder="Mundarttext hier einfügen…">' + escHtml(state.pruefKiText || '') + '</textarea>';
-            h += '<div class="wz-row"><button class="btn" onclick="kiTextPruefen()"' + (kiBereit() ? '' : ' disabled') + '>🤖 Mit KI prüfen</button>';
-            h += '<span class="wz-muted">Die KI kennt alle Schreibregeln und beurteilt auch Zweifelsfälle.</span></div>';
-            if (state.kiLaeuft) h += '<div class="loading" style="padding:20px;"><div class="spinner"></div></div>';
-            if (state.kiAntwort) {
-                h += '<div class="wz-result" style="line-height:1.6;">' + kiMarkdown(state.kiAntwort) + '</div>';
-                var anz = kiKorrekturenLesen().length;
-                h += '<div class="wz-row">';
-                h += '<button class="btn" onclick="kiKorrekturenAnwenden()"' + (anz ? '' : ' disabled') + '>✓ Text korrigieren' + (anz ? ' (' + anz + ')' : '') + '</button>';
-                h += '<span class="wz-muted">Wendet alle Vorschläge aus der Tabelle auf den Text oben an.</span></div>';
-            }
-            if (state.kiKorrigiert) {
-                h += '<div style="margin-top:14px;"><label class="wz-muted">Korrigierter Text (' + (state.kiAnzahl || 0) + ' Stellen geändert)</label>';
-                h += '<textarea class="wz-ta" id="ki-korrigiert" readonly>' + escHtml(state.kiKorrigiert) + '</textarea>';
-                h += '<div class="wz-row">';
-                h += '<button class="btn" onclick="kiKorrigiertKopieren()">📋 Kopieren</button>';
-                h += '<button class="wz-mini grau" onclick="kiKorrigiertUebernehmen()">↑ Als neuen Ausgangstext übernehmen</button>';
-                h += '</div></div>';
-            }
-            h += '</div>';
-
-            // --- Wort anreichern ---
-            h += '<div class="wz-box"><h3>✨ Wort anreichern</h3>';
-            h += '<p class="wz-muted" style="margin-bottom:8px;">Gib ein Mundartwort ein – die KI füllt alle Wörterbuchfelder nach unseren Regeln aus.</p>';
-            h += '<div class="wz-row"><input class="input" id="ki-wort" placeholder="z.B. Schutt" style="max-width:260px;">';
-            h += '<button class="btn" onclick="adminNeuerEintrag((document.getElementById(\'ki-wort\')||{}).value)"' + (kiBereit() ? '' : ' disabled') + '>Maske öffnen</button></div>';
-            h += '</div>';
-
+            // Die frühere Textprüfung mit KI und das «Wort anreichern» sind in die Reiter
+            // «Überarbeiten» und «Wörterbuch › Neues Wort» gewandert – ein Weg statt drei.
             h += '</div>';
             return h;
         }
@@ -4557,6 +4691,7 @@
             showModal('➕ Neues Wort' + (vorgabe ? ': ' + escHtml(vorgabe) : ''), c);
             admChatRender();
             if (vorgabe) admDubletteHinweis();
+            if (!state.profil) profilLaden(false).catch(function() {});
         }
 
 
@@ -4593,11 +4728,18 @@
             var b = el ? el.value.trim() : '';
             if (b.length < 2) { box.innerHTML = ''; admDublLetzte = null; return; }
             admDublLetzte = b;
-            admDublettenSuche(b).then(function(tr) {
+            Promise.all([admDublettenSuche(b), admAehnlicheSuche(b)]).then(function(res) {
+                var tr = res[0], ae = res[1];
                 if (admDublLetzte !== b) return;               // Eingabe hat sich weiterbewegt
                 var box2 = document.getElementById('adm_dublette');
                 if (!box2) return;
-                box2.innerHTML = tr.length ? admDubletteHtml(tr, b, false) : '';
+                var h = tr.length ? admDubletteHtml(tr, b, false) : '';
+                if (ae.length) {
+                    h += '<div class="wz-muted" style="margin-top:6px;font-size:12px;">Ähnlich geschrieben bei dir: '
+                       + ae.map(function(t) { return '<b title="' + escHtml(String(t.beispielsatz || '').slice(0, 90)) + '">' + escHtml(t.begriff) + '</b>' + (t.nebenform ? ' <span style="opacity:.7">(' + escHtml(t.nebenform) + ')</span>' : ''); }).join(' · ')
+                       + '</div>';
+                }
+                box2.innerHTML = h;
             });
         }
 
@@ -4709,8 +4851,15 @@
             supabaseCall('woerter', { method: 'POST', body: JSON.stringify(d) }).then(function() {
                 showToast('✓ «' + d.begriff + '» aufgenommen', 'success');
                 pruefMerken(d.begriff, d.nebenform);
+                var weiter = state.admNaechste; state.admNaechste = null;
                 closeModal();
-                loadTotalCount().then(function(){ if (!pruefNachfuehren()) render(); });
+                // Stück: das neue Wort ist erledigt, Fundliste nachrechnen
+                if (stk && stk.funde && stk.funde.length) {
+                    stk.neueWoerter = stk.neueWoerter.filter(function(w) { return w !== d.begriff; });
+                    stk.funde.forEach(function(f) { if (f.wort === d.begriff && (f.art === 'neu' || f.art === 'aehnlich')) f.offen = false; });
+                    stkGruppenBauen();
+                }
+                loadTotalCount().then(function(){ if (!pruefNachfuehren()) render(); if (weiter) weiter(); });
             }).catch(function(e) { showToast('Fehler: ' + e.message, 'error'); });
         }
 
@@ -4737,463 +4886,10 @@
         }
 
 
-        /* ═══════════ RECHERCHE & GESPRÄCH ═══════════ */
-
-        function kiChatSystem() {
-            return kiRegelPrompt() + '\n\n'
-              + 'ROLLE: Du bist Gesprächspartner für einen Mundart-Übersetzer. '
-              + 'Er sucht Wörter, Wendungen und Bilder für Schweizer Mundart, oft weil ein hochdeutsches Wort keine direkte Entsprechung hat.\n'
-              + 'ARBEITSWEISE:\n'
-              + '- Denk in Bedeutungen, nicht in Eins-zu-eins-Übersetzungen. Wenn es kein Wort gibt, schlag Umschreibungen, Bilder oder Redewendungen vor.\n'
-              + '- Nenne mehrere Möglichkeiten mit kurzem Hinweis auf Ton und Region.\n'
-              + '- Wenn du im Netz nachschlägst, sag knapp, worauf du dich stützt.\n'
-              + '- Halte dich an die Schreibregeln oben. Antworte knapp und in Fliesstext, ohne Vorrede.';
-        }
-
-        function kiChatSenden(vorgabe) {
-            if (!kiBereit()) { showToast('Kein API-Schlüssel – siehe Reiter KI', 'error'); return; }
-            var el = document.getElementById('wk-chat-eingabe');
-            var frage = vorgabe || (el ? el.value.trim() : '');
-            if (!frage) { showToast('Bitte eine Frage eingeben', 'warning'); return; }
-            state.chatVerlauf = state.chatVerlauf || [];
-            state.chatVerlauf.push({ role: 'user', content: frage });
-            state.chatLaeuft = true;
-            render();
-            var msgs = state.chatVerlauf.slice(-12).map(function (m) { return { role: m.role, content: m.content }; });
-            kiFrageVerlauf(kiChatSystem(), msgs, 1600, true).then(function (a) {
-                state.chatVerlauf.push({ role: 'assistant', content: a || '(keine Antwort)' });
-                state.chatLaeuft = false; render();
-            }).catch(function (e) {
-                state.chatVerlauf.push({ role: 'assistant', content: '⚠️ ' + e.message });
-                state.chatLaeuft = false; render();
-            });
-        }
-
-        function kiChatLeeren() {
-            if (state.chatVerlauf && state.chatVerlauf.length && !confirm('Gespräch löschen?')) return;
-            state.chatVerlauf = []; render();
-        }
-
-        // Aus dem Wort-Fenster heraus über ein Wort sprechen
-        function wkBesprechen(wort) {
-            wkPopZu();
-            state.adminTab = 'werkstatt';
-            var f = 'Ich übersetze aus dem ' + state.wkSprache + ' in Schweizer Mundart und finde für «' + wort
-                  + '» kein treffendes Mundartwort. Welche Möglichkeiten gibt es – auch Umschreibungen, Bilder oder Redewendungen? '
-                  + 'Schau bei Bedarf im Netz nach, wie das in Mundarttexten gelöst wird.';
-            kiChatSenden(f);
-        }
-
-        function renderChat() {
-            var h = '<div class="wz-box"><h3>💬 Recherche &amp; Gespräch</h3>';
-            h += '<p class="wz-muted" style="margin-bottom:8px;">Für Wörter ohne direkte Entsprechung – die KI sucht Umschreibungen und schaut auf Wunsch im Netz nach.'
-               + (state.ki.websuche ? ' <b>Web-Recherche ist eingeschaltet.</b>' : ' <i>Web-Recherche ist aus (Reiter KI).</i>') + '</p>';
-
-            var v = state.chatVerlauf || [];
-            if (v.length) {
-                h += '<div class="wz-result" style="max-height:44vh;overflow-y:auto;line-height:1.6;">';
-                v.forEach(function (m) {
-                    if (m.role === 'user')
-                        h += '<div style="margin:0 0 10px;"><b style="color:var(--accent-color);">Du:</b> ' + escHtml(m.content) + '</div>';
-                    else
-                        h += '<div style="margin:0 0 16px;padding-left:10px;border-left:3px solid var(--border-color);">' + kiMarkdown(m.content) + '</div>';
-                });
-                h += '</div>';
-            }
-            if (state.chatLaeuft) h += '<div class="loading" style="padding:14px;"><div class="spinner"></div></div>';
-
-            h += '<div class="wz-row" style="margin-top:10px;">';
-            h += '<input class="input" id="wk-chat-eingabe" placeholder="z.B. Wie sagt man «Wildnis» auf Mundart?" style="flex:1;min-width:240px;">';
-            h += '<button class="btn" onclick="kiChatSenden()"' + (kiBereit() ? '' : ' disabled') + '>Fragen</button>';
-            if (v.length) h += '<button class="wz-mini grau" onclick="kiChatLeeren()">✕ Gespräch löschen</button>';
-            h += '</div>';
-            h += '</div>';
-            return h;
-        }
-
-        /* ═══════════ WERKSTATT (Übersetzungs-Werkbank) ═══════════ */
-
-        var WK_SPRACHEN = ['Deutsch','Englisch','Französisch','Italienisch','Spanisch','Niederländisch',
-                           'Portugiesisch','Latein','Altgriechisch','Russisch','Tschechisch','Polnisch',
-                           'Schwedisch','Dänisch','Norwegisch','Ungarisch','Rumänisch','Türkisch'];
-
-        var WK_UEBERARBEITEN = [
-            ['kurz',      '✂️ Sätze kürzen',      'Zerlege lange Schachtelsätze in mehrere kurze, sprechbare Sätze. Der Inhalt bleibt vollständig erhalten, nichts wird weggelassen.'],
-            ['sprechbar', '🗣 Sprechbar machen',  'Mach den Text natürlich sprechbar, so wie man auf der Bühne redet. Weg mit Schriftsprach-Konstruktionen, Partizipialkonstruktionen und Verschachtelungen.'],
-            ['wendung',   '🔁 Andere Wendung',    'Schlage für die vorgelegte Stelle 3–5 alternative Formulierungen vor. Antworte als nummerierte Liste, ohne Vorrede.'],
-            ['regeln',    '📏 Auf Regeln trimmen','Korrigiere den Text streng nach den Schreibregeln. Der Wortlaut bleibt, nur die Schreibweise wird angepasst.'],
-            ['knapp',     '📉 Straffen',          'Straffe den Text: weniger Füllwörter, direktere Sätze. Ton und Inhalt bleiben.']
-        ];
-
-        function renderWerkstatt() {
-            var h = '<div class="wz-wrap">';
-            h += '<div class="wz-box"><h3>🔧 Übersetzungs-Werkbank</h3>';
-            h += '<div class="wz-row" style="margin:0 0 10px;">';
-            h += '<label class="wz-muted">Ausgangssprache</label>';
-            h += '<select class="input" id="wk-sprache" style="max-width:190px;">';
-            WK_SPRACHEN.forEach(function(s) {
-                h += '<option value="' + escHtml(s) + '"' + (state.wkSprache === s ? ' selected' : '') + '>' + escHtml(s) + '</option>';
-            });
-            if (WK_SPRACHEN.indexOf(state.wkSprache) < 0)
-                h += '<option value="' + escHtml(state.wkSprache) + '" selected>' + escHtml(state.wkSprache) + '</option>';
-            h += '</select>';
-            h += '<input class="input" id="wk-sprache-frei" placeholder="andere Sprache…" style="max-width:150px;">';
-            h += '<button class="wz-mini grau" onclick="wkTextLaden()">📂 Datei laden</button>';
-            h += '<input type="file" id="wk-datei" accept=".txt,.md,text/plain" style="display:none;">';
-            h += '<button class="wz-mini grau" onclick="wkQuelleUebernehmen()">↻ Quelltext übernehmen</button>';
-            h += '</div>';
-            h += '<p class="wz-muted" style="margin:0 0 10px;">Rechtsklick auf ein Wort links sucht die <b>sinngemässen</b> Mundart-Entsprechungen – nicht die wörtliche Übersetzung.</p>';
-
-            h += '<div class="wk-grid">';
-            h += '<div><label class="wz-muted">Quelltext (' + escHtml(state.wkSprache) + ')</label>';
-            if (state.wkQuelle && state.wkQuelle.trim())
-                h += '<div class="wk-src" id="wk-src" oncontextmenu="return wkKontext(event)">' + wkQuelleHtml(state.wkQuelle) + '</div>';
-            else
-                h += '<textarea class="wz-ta wk-ta" id="wk-quelle-ta" placeholder="Text in beliebiger Sprache hier einfügen…"></textarea>';
-            h += '</div>';
-            h += '<div><label class="wz-muted">Mundart-Übersetzung</label>';
-            h += '<textarea class="wz-ta wk-ta" id="wk-ziel" placeholder="Hier entsteht die Mundartfassung…">' + escHtml(state.wkZiel || '') + '</textarea></div>';
-            h += '</div>';
-
-            h += '<div class="wz-row">';
-            h += '<button class="btn" onclick="wkUebersetzen()"' + (kiBereit() ? '' : ' disabled title="Kein API-Schlüssel"') + '>🤖 Übersetzen</button>';
-            h += '<button class="wz-mini grau" onclick="wkAbschnitt()"' + (kiBereit() ? '' : ' disabled') + '>Nur markierten Abschnitt</button>';
-            h += '<button class="wz-mini grau" onclick="wkZielPruefen()">🔍 Übersetzung prüfen</button>';
-            h += '<button class="wz-mini grau" onclick="wkZielKopieren()">📋 Kopieren</button>';
-            h += '<button class="wz-mini grau" onclick="wkLeeren()">✕ Leeren</button>';
-            h += '</div>';
-            if (state.kiLaeuft) h += '<div class="loading" style="padding:16px;"><div class="spinner"></div></div>';
-            h += '</div>';
-
-            // --- Überarbeiten ---
-            h += '<div class="wz-box"><h3>✍️ Übersetzung überarbeiten</h3>';
-            h += '<p class="wz-muted" style="margin-bottom:8px;">Wirkt auf die <b>markierte Stelle</b> im rechten Feld – ohne Markierung auf den ganzen Text.</p>';
-            h += '<div class="wz-row" style="margin:0 0 10px;">';
-            WK_UEBERARBEITEN.forEach(function(a) {
-                h += '<button class="wz-mini grau" onclick="wkUeberarbeiten(\'' + a[0] + '\')"' + (kiBereit() ? '' : ' disabled') + '>' + a[1] + '</button>';
-            });
-            h += '</div>';
-            h += '<div class="wz-row">';
-            h += '<input class="input" id="wk-auftrag" placeholder="oder eigener Auftrag, z.B. «mach es derber, weniger höflich»" style="flex:1;min-width:240px;">';
-            h += '<button class="btn" onclick="wkUeberarbeiten(\'frei\')"' + (kiBereit() ? '' : ' disabled') + '>Ausführen</button>';
-            h += '</div>';
-            if (state.wkVorschlag) {
-                h += '<div style="margin-top:12px;"><label class="wz-muted">Vorschlag</label>';
-                h += '<div class="wz-result" style="line-height:1.6;">' + kiMarkdown(state.wkVorschlag) + '</div>';
-                h += '<div class="wz-row">';
-                h += '<button class="btn" onclick="wkVorschlagUebernehmen()">✓ In die Übersetzung übernehmen</button>';
-                h += '<button class="wz-mini grau" onclick="wkVorschlagKopieren()">📋 Kopieren</button>';
-                h += '<button class="wz-mini grau" onclick="state.wkVorschlag=null;render();">✕ Verwerfen</button>';
-                h += '</div></div>';
-            }
-            h += '</div>';
-
-            h += renderChat();
-
-            h += '</div>';
-            return h;
-        }
-
-        function wkQuelleHtml(txt) {
-            var teile = String(txt).split(/([A-Za-zÄÖÜäöüßÀ-ÿ']+)/);
-            var out = '';
-            teile.forEach(function(t) {
-                if (/^[A-Za-zÄÖÜäöüßÀ-ÿ']+$/.test(t) && t.length > 1)
-                    out += '<span class="wk-w" data-w="' + escHtml(t) + '">' + escHtml(t) + '</span>';
-                else out += escHtml(t);
-            });
-            return out;
-        }
-
-        function wkQuelleUebernehmen() {
-            var ta = document.getElementById('wk-quelle-ta');
-            if (ta) state.wkQuelle = ta.value;
-            var z = document.getElementById('wk-ziel'); if (z) state.wkZiel = z.value;
-            wkSpracheLesen();
-            render();
-        }
-
-        function wkSpracheLesen() {
-            var frei = document.getElementById('wk-sprache-frei');
-            if (frei && frei.value.trim()) { state.wkSprache = frei.value.trim(); return; }
-            var s = document.getElementById('wk-sprache'); if (s) state.wkSprache = s.value;
-        }
-
-        function wkTextLaden() {
-            var inp = document.getElementById('wk-datei');
-            if (!inp) return;
-            inp.onchange = function(e) {
-                var f = e.target.files && e.target.files[0];
-                if (!f) return;
-                var r = new FileReader();
-                r.onload = function(ev) { state.wkQuelle = String(ev.target.result || ''); render(); showToast('Datei geladen', 'success'); };
-                r.readAsText(f);
-            };
-            inp.click();
-        }
-
-        function wkLeeren() {
-            if (!confirm('Beide Felder leeren?')) return;
-            state.wkQuelle = ''; state.wkZiel = ''; state.wkVorschlag = null; wkPopZu(); render();
-        }
-
-        function wkZielKopieren() {
-            var z = document.getElementById('wk-ziel');
-            var t = z ? z.value : (state.wkZiel || '');
-            if (navigator.clipboard) navigator.clipboard.writeText(t).then(function(){ showToast('Übersetzung kopiert', 'success'); });
-        }
-
-        function wkZielPruefen() {
-            var z = document.getElementById('wk-ziel');
-            state.wkZiel = z ? z.value : state.wkZiel;
-            if (!state.wkZiel || !state.wkZiel.trim()) { showToast('Noch keine Übersetzung', 'warning'); return; }
-            state.pruefText = state.wkZiel;
-            state.adminTab = 'pruefen';
-            render();
-            setTimeout(pruefText, 60);
-        }
-
-        /* --- Rechtsklick: sinngemässe Entsprechungen --- */
-        function wkKontext(ev) {
-            var el = ev.target;
-            if (!el || !el.classList || !el.classList.contains('wk-w')) return true;
-            ev.preventDefault();
-            wkPopZeigen(ev.clientX, ev.clientY, el.getAttribute('data-w') || '');
-            return false;
-        }
-
-        function wkPopZu() { var p = document.getElementById('wk-pop'); if (p) p.remove(); }
-        function wkPopZuEinmal() { wkPopZu(); document.removeEventListener('click', wkPopZuEinmal); }
-
-        function wkPopSetzen(html) { var p = document.getElementById('wk-pop'); if (p) p.innerHTML = html; }
-
-        function wkPopZeigen(x, y, wort) {
-            wkPopZu();
-            var d = document.createElement('div');
-            d.className = 'wk-pop'; d.id = 'wk-pop';
-            d.style.left = Math.min(x, window.innerWidth - 340) + 'px';
-            d.style.top = Math.min(y, window.innerHeight - 340) + 'px';
-            d.innerHTML = '<h4>« ' + escHtml(wort) + ' »</h4><div class="wz-muted">suche…</div>';
-            document.body.appendChild(d);
-            setTimeout(function() { document.addEventListener('click', wkPopZuEinmal); }, 10);
-
-            var istDeutsch = (state.wkSprache === 'Deutsch');
-            if (istDeutsch) {
-                wkWoerterbuchSuche([wort], wort, null);
-            } else if (kiBereit()) {
-                wkPopSetzen('<h4>« ' + escHtml(wort) + ' »</h4><div class="wz-muted">' + escHtml(state.wkSprache) + ' → Bedeutung wird ermittelt…</div>');
-                var sys = 'Du bist Übersetzer und kennst Schweizer Mundart. '
-                    + 'Für das vorgelegte Wort aus dem ' + state.wkSprache + ' lieferst du die BEDEUTUNG, nicht eine wörtliche Übertragung. '
-                    + 'Antworte ausschliesslich als JSON: {"deutsch":["…","…"],"mundart":["…","…"]} '
-                    + 'wobei "deutsch" 2–4 hochdeutsche Entsprechungen enthält und "mundart" 2–5 sinngemässe Schweizer Mundart-Wörter '
-                    + 'in schriftnaher Schreibweise (ii statt y, kein ß, kein Apostroph).';
-                kiFrage(sys, state.wkSprache + ': ' + wort, 400, false).then(function(a) {
-                    var o = kiJson(a) || {};
-                    var deutsch = o.deutsch || [];
-                    var mundart = o.mundart || [];
-                    if (!deutsch.length && !mundart.length) { wkPopSetzen('<h4>« ' + escHtml(wort) + ' »</h4><div class="wz-muted">Nichts gefunden.</div>'); return; }
-                    wkWoerterbuchSuche(deutsch, wort, mundart);
-                }).catch(function(e) {
-                    wkPopSetzen('<h4>« ' + escHtml(wort) + ' »</h4><div class="wz-muted">' + escHtml(e.message) + '</div>');
-                });
-            } else {
-                wkPopSetzen('<h4>« ' + escHtml(wort) + ' »</h4><div class="wz-muted">Für ' + escHtml(state.wkSprache)
-                    + ' braucht es den API-Schlüssel (Reiter KI), damit die Bedeutung bestimmt werden kann.</div>');
-            }
-        }
-
-        // Sucht im Wörterbuch nach allen deutschen Begriffen und zeigt das Ergebnis
-        function wkWoerterbuchSuche(deutscheWoerter, original, kiMundart) {
-            var anfragen = [];
-            deutscheWoerter.slice(0, 4).forEach(function(d) {
-                var q = encodeURIComponent(String(d).trim());
-                if (!q) return;
-                anfragen.push(supabaseCall('woerter?select=begriff,wortart,synonyme,bedeutung,nebenform&synonyme=ilike.*' + q + '*&limit=10&order=begriff.asc'));
-                anfragen.push(supabaseCall('woerter?select=begriff,wortart,synonyme,bedeutung,nebenform&begriff=ilike.' + q + '&limit=3'));
-            });
-            if (!anfragen.length) { wkZeigeTreffer([], original, kiMundart, deutscheWoerter); return; }
-            Promise.all(anfragen).then(function(res) {
-                var alle = [];
-                res.forEach(function(r) { (r || []).forEach(function(w) { alle.push(w); }); });
-                var seen = {}, liste = [];
-                alle.forEach(function(w) { var k = w.begriff.toLowerCase(); if (!seen[k]) { seen[k] = 1; liste.push(w); } });
-                liste.sort(function(a, b) { return wkRang(b, deutscheWoerter) - wkRang(a, deutscheWoerter); });
-                wkZeigeTreffer(liste, original, kiMundart, deutscheWoerter);
-            }).catch(function(e) {
-                wkPopSetzen('<h4>« ' + escHtml(original) + ' »</h4><div class="wz-muted">Fehler: ' + escHtml(e.message) + '</div>');
-            });
-        }
-
-        function wkZeigeTreffer(liste, original, kiMundart, deutscheWoerter) {
-            var h = '<h4>« ' + escHtml(original) + ' »</h4>';
-            if (deutscheWoerter && deutscheWoerter.length && state.wkSprache !== 'Deutsch')
-                h += '<div class="wz-muted" style="margin-bottom:8px;">Bedeutung: ' + escHtml(deutscheWoerter.join(', ')) + '</div>';
-
-            if (liste.length) {
-                h += '<div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">Aus dem Wörterbuch</div>';
-                liste.slice(0, 10).forEach(function(w) {
-                    h += '<div class="wk-tref" onclick="wkEinfuegen(\'' + escAttr(w.begriff) + '\')">';
-                    h += '<b>' + escHtml(w.begriff) + '</b>' + (wkRang(w, deutscheWoerter) >= 2 ? ' <span style="color:var(--accent-color);">★</span>' : '');
-                    if (w.wortart) h += ' <small style="display:inline;">' + escHtml(w.wortart) + '</small>';
-                    if (w.nebenform) h += '<small>Partizip / Mehrzahl: ' + escHtml(w.nebenform) + '</small>';
-                    if (w.bedeutung) h += '<small>' + escHtml(String(w.bedeutung).slice(0, 90)) + '</small>';
-                    h += '</div>';
-                });
-            } else {
-                h += '<div class="wz-muted">Nichts im Wörterbuch.</div>';
-            }
-
-            if (kiMundart && kiMundart.length) {
-                h += '<div style="font-size:12px;color:var(--text-muted);margin:10px 0 4px;">Vorschläge der KI</div>';
-                kiMundart.forEach(function(w) {
-                    var s = String(w);
-                    h += '<div class="wk-tref" onclick="wkEinfuegen(\'' + escAttr(s) + '\')">' + escHtml(s) + '</div>';
-                });
-            }
-            if (kiBereit()) {
-                h += '<div class="wz-row" style="margin-top:10px;">';
-                h += '<button class="wz-mini grau" onclick="wkKiVorschlag(\'' + escAttr(original) + '\')">🤖 Mehr Vorschläge</button>';
-                h += '<button class="wz-mini" onclick="wkBesprechen(\'' + escAttr(original) + '\')">💬 Besprechen</button>';
-                h += '</div>';
-            }
-            wkPopSetzen(h);
-        }
-
-        function wkRang(w, suchListe) {
-            var syn = String(w.synonyme || '').toLowerCase().split(',').map(function(x) { return x.trim(); });
-            var beg = String(w.begriff).toLowerCase();
-            var rang = 1;
-            (suchListe || []).forEach(function(s) {
-                var ss = String(s).toLowerCase().trim();
-                if (beg === ss) rang = Math.max(rang, 3);
-                else if (syn.length && syn[0] === ss) rang = Math.max(rang, 2);
-            });
-            return rang;
-        }
-
-        function escAttr(s) { return String(s || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;'); }
-
-        function wkEinfuegen(wort) {
-            var z = document.getElementById('wk-ziel');
-            if (!z) return;
-            var p = z.selectionStart != null ? z.selectionStart : z.value.length;
-            z.value = z.value.slice(0, p) + wort + z.value.slice(p);
-            state.wkZiel = z.value;
-            z.focus(); z.selectionStart = z.selectionEnd = p + wort.length;
-            wkPopZu();
-        }
-
-        function wkKiVorschlag(wort) {
-            if (!kiBereit()) { showToast('Kein API-Schlüssel', 'error'); return; }
-            wkPopSetzen('<h4>« ' + escHtml(wort) + ' »</h4><div class="wz-muted">KI denkt nach…</div>');
-            var sys = kiRegelPrompt() + '\n\\nAUFGABE: Nenne für das vorgelegte Wort 3–6 sinngemässe Schweizer Mundart-Entsprechungen '
-                    + 'in unserer Schreibweise. Antworte nur als Liste «Wort – knappe Erklärung», ohne Vorrede.';
-            kiFrage(sys, state.wkSprache + ': ' + wort, 400, false).then(function(a) {
-                var zeilen = String(a).split('\n').filter(function(z) { return z.trim(); });
-                var h = '<h4>« ' + escHtml(wort) + ' » – KI</h4>';
-                zeilen.slice(0, 8).forEach(function(z) {
-                    var rein = z.replace(/^[-*\\d.\\s]+/, '');
-                    var w = rein.split(/[–—-]/)[0].trim();
-                    h += '<div class="wk-tref" onclick="wkEinfuegen(\'' + escAttr(w) + '\')">' + escHtml(rein) + '</div>';
-                });
-                wkPopSetzen(h);
-            }).catch(function(e) { wkPopSetzen('<div class="wz-muted">' + escHtml(e.message) + '</div>'); });
-        }
-
-        /* --- KI übersetzt --- */
-        function wkUebersetzen(nurAuswahl) {
-            if (!kiBereit()) { showToast('Kein API-Schlüssel', 'error'); return; }
-            var q = state.wkQuelle;
-            var ta = document.getElementById('wk-quelle-ta'); if (ta && ta.value) q = ta.value;
-            if (typeof nurAuswahl === 'string' && nurAuswahl) q = nurAuswahl;
-            if (!q || !q.trim()) { showToast('Kein Quelltext', 'warning'); return; }
-            var z = document.getElementById('wk-ziel'); if (z) state.wkZiel = z.value;
-            wkSpracheLesen();
-            state.kiLaeuft = true; render();
-            var sys = kiRegelPrompt()
-              + '\n\\nAUFGABE: Übersetze den Text aus dem ' + state.wkSprache + ' in Schweizer Mundart, streng nach den obigen Schreibregeln.\n'
-              + '- SINNGEMÄSS übersetzen, nicht Wort für Wort. Gesprochene Mundart, keine Schriftsprache.\n'
-              + '- Lange Schachtelsätze in mehrere kurze, sprechbare Sätze zerlegen. Der Inhalt bleibt vollständig.\n'
-              + '- Partizipial- und Genitivkonstruktionen auflösen, die es in der gesprochenen Mundart nicht gibt.\n'
-              + '- Theatertexte: Sprechernamen und hochdeutsche Regieanweisungen bleiben UNVERÄNDERT stehen.\n'
-              + '- Zeilenumbrüche und Aufbau bewahren.\n'
-              + '- Antworte NUR mit der Übersetzung, ohne Vorrede und ohne Erklärungen.';
-            kiFrage(sys, q, 4000, false).then(function(a) {
-                state.kiLaeuft = false;
-                var vorher = state.wkZiel || '';
-                state.wkZiel = (typeof nurAuswahl === 'string' && nurAuswahl && vorher) ? (vorher + '\n' + a) : a;
-                render();
-                showToast('✓ Übersetzung eingefügt – bitte prüfen', 'success');
-            }).catch(function(e) { state.kiLaeuft = false; render(); showToast(e.message, 'error'); });
-        }
-
-        function wkAbschnitt() {
-            var sel = window.getSelection ? String(window.getSelection()) : '';
-            if (!sel.trim()) { showToast('Nichts markiert', 'warning'); return; }
-            wkUebersetzen(sel);
-        }
-
-        /* --- Übersetzung überarbeiten --- */
-        function wkAuswahlOderAlles() {
-            var z = document.getElementById('wk-ziel');
-            if (!z) return { text: state.wkZiel || '', teil: false, von: 0, bis: 0 };
-            state.wkZiel = z.value;
-            var a = z.selectionStart, b = z.selectionEnd;
-            if (a != null && b != null && b > a) return { text: z.value.slice(a, b), teil: true, von: a, bis: b };
-            return { text: z.value, teil: false, von: 0, bis: z.value.length };
-        }
-
-        function wkUeberarbeiten(art) {
-            if (!kiBereit()) { showToast('Kein API-Schlüssel', 'error'); return; }
-            var sel = wkAuswahlOderAlles();
-            if (!sel.text.trim()) { showToast('Kein Text zum Überarbeiten', 'warning'); return; }
-            var auftrag = '';
-            if (art === 'frei') {
-                var el = document.getElementById('wk-auftrag');
-                auftrag = el ? el.value.trim() : '';
-                if (!auftrag) { showToast('Bitte einen Auftrag eingeben', 'warning'); return; }
-            } else {
-                WK_UEBERARBEITEN.forEach(function(a) { if (a[0] === art) auftrag = a[2]; });
-            }
-            state.wkBereich = sel;
-            state.kiLaeuft = true; state.wkVorschlag = null; render();
-            var nurListe = (art === 'wendung');
-            var sys = kiRegelPrompt() + '\n\\nAUFGABE: ' + auftrag + '\n'
-              + (nurListe ? '' : '- Antworte NUR mit dem überarbeiteten Text, ohne Vorrede und ohne Erklärungen.\n')
-              + '- Sprechernamen und hochdeutsche Regieanweisungen bleiben unverändert.\n'
-              + '- Halte dich an die Schreibregeln.';
-            kiFrage(sys, sel.text, 4000, false).then(function(a) {
-                state.kiLaeuft = false; state.wkVorschlag = a; render();
-            }).catch(function(e) { state.kiLaeuft = false; render(); showToast(e.message, 'error'); });
-        }
-
-        function wkVorschlagUebernehmen() {
-            var v = state.wkVorschlag, b = state.wkBereich;
-            if (!v) return;
-            var neu = String(v).replace(/^```[a-z]*\\n?|```$/g, '').trim();
-            var z = document.getElementById('wk-ziel');
-            var ganz = z ? z.value : (state.wkZiel || '');
-            if (b && b.teil) state.wkZiel = ganz.slice(0, b.von) + neu + ganz.slice(b.bis);
-            else state.wkZiel = neu;
-            state.wkVorschlag = null; state.wkBereich = null;
-            render();
-            showToast('✓ Übernommen', 'success');
-        }
-
-        function wkVorschlagKopieren() {
-            var t = state.wkVorschlag || '';
-            if (navigator.clipboard) navigator.clipboard.writeText(t).then(function() { showToast('Vorschlag kopiert', 'success'); });
-        }
+        /* (Die alte Werkstatt und der Recherche-Chat sind entfernt – Übersetzen und Überarbeiten übernehmen das.) */
 
         function renderExportTab() {
             var h = '<div class="wz-wrap">';
-            h += '<div class="wz-box"><h3>➕ Neues Wort</h3>'
-               + '<p class="wz-muted" style="margin-bottom:8px;">Direkt ins Wörterbuch aufnehmen – auf Wunsch mit KI-Unterstützung.</p>'
-               + '<button class="btn" onclick="adminNeuerEintrag()">Neues Wort erfassen</button></div>';
-            h += '<div class="wz-box"><h3>🧪 Wörterbuch gegenprüfen</h3>'
-               + '<p class="wz-muted">Die Prüfung des Wörterbuchs auf Schreibregeln und auf eingeschlichene '
-               + 'Germanismen steht jetzt im Reiter <b>📄 Stück</b>, ganz unten.</p>'
-               + '<button class="btn" onclick="changeAdminTab(\'wbgegen\')">Dorthin wechseln</button></div>';
             h += '<div class="wz-box"><h3>📥 Export</h3>'
                + '<button class="btn btn-success" onclick="exportAllCSV()" style="width:100%;padding:12px;">Alle ' + state.totalCount + ' Einträge als CSV</button></div>';
 
@@ -5437,7 +5133,7 @@
         var uebPatchTimer = null, uebPatchWartend = {};
 
         function uebAbsatzDaten(a) {
-            return { orig: a.orig || '', arbeit: a.arbeit || '', arbeit_saetze: a.arbeitSaetze || null,
+            return { orig: a.orig || '', arbeit: a.arbeit || '', arbeit_saetze: a.arbeitSaetze || null, satz_erkl: a.satzErkl || null,
                      kommentar: a.kommentar || '', eigene: a.eigene || '', status: a.status || 'offen',
                      chat: a.chat || [], bearbeitet_von: 'app' };
         }
@@ -5481,9 +5177,34 @@
 
         function uebProjekteListe() {
             if (!state.accessToken) return;
-            supabaseCall('ueb_projekte?select=id,titel,quellsprache,zielsprache,updated_at&archiviert=eq.false&order=updated_at.desc')
+            supabaseCall('ueb_projekte?select=id,titel,quellsprache,zielsprache,updated_at,archiviert&order=updated_at.desc')
                 .then(function(d) { state.uebListe = d || []; render(); })
                 .catch(function(e) { state.uebListe = []; showToast('Projektliste: ' + e.message, 'error'); render(); });
+        }
+
+        // Projekt archivieren (verschwindet aus der Liste, bleibt in der Datenbank) oder zurückholen
+        function uebProjektArchivieren(id, archiviert) {
+            supabaseCall('ueb_projekte?id=eq.' + id, { method: 'PATCH',
+                body: JSON.stringify({ archiviert: !!archiviert }), headers: { 'Prefer': 'return=minimal' } })
+            .then(function() {
+                showToast(archiviert ? 'Projekt archiviert' : 'Projekt zurückgeholt', 'success');
+                if (state.uebProjekt && state.uebProjekt._id === id) state.uebProjekt = null;
+                uebProjekteListe();
+            }).catch(function(e) { showToast('Archivieren fehlgeschlagen: ' + e.message, 'error'); });
+        }
+
+        // Projekt endgültig löschen – mit Kapiteln und Absätzen (Datenbank löscht mit: ON DELETE CASCADE)
+        function uebProjektLoeschen(id, titel) {
+            var eingabe = prompt('Projekt «' + titel + '» endgültig löschen?\n\nAlle Kapitel, Absätze und Übersetzungen gehen verloren. '
+                + 'Zur Bestätigung den Titel eintippen:');
+            if (eingabe === null) return;
+            if (eingabe.trim() !== String(titel).trim()) { showToast('Titel stimmt nicht – nichts gelöscht', 'warning'); return; }
+            supabaseCall('ueb_projekte?id=eq.' + id, { method: 'DELETE', headers: { 'Prefer': 'return=minimal' } })
+            .then(function() {
+                showToast('«' + titel + '» gelöscht', 'success');
+                if (state.uebProjekt && state.uebProjekt._id === id) state.uebProjekt = null;
+                uebProjekteListe();
+            }).catch(function(e) { showToast('Löschen fehlgeschlagen: ' + e.message, 'error'); });
         }
 
         function uebProjektOeffnen(id) {
@@ -5505,7 +5226,7 @@
                     var k = proKapitel[r.kapitel_id];
                     if (!k) return;
                     k.absaetze.push({ _id: r.id, _rev: r.revision, orig: r.orig || '', arbeit: r.arbeit || '',
-                        arbeitSaetze: r.arbeit_saetze || null, kommentar: r.kommentar || '',
+                        arbeitSaetze: r.arbeit_saetze || null, satzErkl: r.satz_erkl || null, kommentar: r.kommentar || '',
                         eigene: r.eigene || '', status: r.status || 'offen', chat: r.chat || [] });
                 });
                 state.uebProjekt = { _id: p.id, format: 'mundart-uebersetzung', version: 1,
@@ -5542,7 +5263,7 @@
                 pd.kapitel.forEach(function(k, i) {
                     (k.absaetze || []).forEach(function(a, j) {
                         alle.push({ kapitel_id: proPos[i + 1], projekt_id: projId, position: j + 1,
-                            orig: a.orig || '', arbeit: a.arbeit || '', arbeit_saetze: a.arbeitSaetze || null,
+                            orig: a.orig || '', arbeit: a.arbeit || '', arbeit_saetze: a.arbeitSaetze || null, satz_erkl: a.satzErkl || null,
                             kommentar: a.kommentar || '', eigene: a.eigene || '',
                             status: a.status || 'offen', chat: a.chat || [] });
                     });
@@ -5666,6 +5387,10 @@
             abs = Math.max(0, Math.min(abs, p.kapitel[kap].absaetze.length - 1));
             state.uebKap = kap; state.uebAbs = abs;
             state.uebWort = null; state.uebWb = null;
+            // Beim ersten noch nicht übersetzten Satz beginnen
+            state.uebSatzN = 0; state.uebSatzLaeuft = null;
+            var na = p.kapitel[kap].absaetze[abs];
+            if (na && na.arbeitSaetze) { for (var i = 0; i < na.arbeitSaetze.length; i++) if (!(na.arbeitSaetze[i] || '').trim()) { state.uebSatzN = i; break; } }
             render();
         }
 
@@ -5719,10 +5444,13 @@
 
         function uebSatzFeld(el) {
             var a = uebAbsObj();
-            if (!a || !a.arbeitSaetze) return;
+            if (!a) return;
+            uebSatzArraysAngleichen(a, uebSaetze(a.orig).length);
             a.arbeitSaetze[state.uebSatzN || 0] = el.value;
+            var ga = document.getElementById('ueb-arbeit');
             a.arbeit = a.arbeitSaetze.map(function(x) { return (x || '').trim(); })
                         .filter(function(x) { return x; }).join(' ');
+            if (ga) ga.value = a.arbeit;
             uebAuto(el);
             uebMerken();
         }
@@ -5773,6 +5501,107 @@
             return h;
         }
 
+        /* ---- Verstehensstufe: Satz anklicken → Übersetzung + Erklärung darunter ---- */
+
+        function uebSatzArraysAngleichen(a, n) {
+            if (!a.arbeitSaetze || a.arbeitSaetze.length !== n) {
+                var alt = (a.arbeitSaetze && a.arbeitSaetze.length) ? a.arbeitSaetze : ((a.arbeit || '').trim() ? uebSaetze(a.arbeit) : []);
+                var neu = [];
+                for (var i = 0; i < n; i++) neu.push(((a.arbeitSaetze && a.arbeitSaetze.length === alt.length ? alt[i] : alt[i]) || '').trim());
+                a.arbeitSaetze = neu;
+            }
+            if (!a.satzErkl || a.satzErkl.length !== n) {
+                var e = [];
+                for (var j = 0; j < n; j++) e.push((a.satzErkl && a.satzErkl[j]) || '');
+                a.satzErkl = e;
+            }
+        }
+
+        function uebSatzWahl(i, ev) {
+            // Klick auf ein Wort (Nachschlagen) soll den Satz nicht zusätzlich umschalten
+            if (ev && ev.target && ev.target.classList && ev.target.classList.contains('ueb-w')) {
+                state.uebSatzN = i; uebVerstehenNeu(); return;
+            }
+            state.uebSatzN = i;
+            uebVerstehenNeu();
+            var a = uebAbsObj();
+            if (a && !(a.arbeitSaetze[i] || '').trim() && kiBereit() && state.uebAutoSatz !== false) uebSatzVerstehen(i);
+        }
+
+        function uebVerstehenNeu() {
+            var a = uebAbsObj(); if (!a) return;
+            var saetze = uebSaetze(a.orig);
+            uebSatzArraysAngleichen(a, saetze.length);
+            var n = Math.min(state.uebSatzN || 0, saetze.length - 1);
+            document.querySelectorAll('.ueb-satz').forEach(function(el, k) {
+                el.classList.toggle('aktiv', k === n);
+                el.classList.toggle('hat', !!(a.arbeitSaetze[k] || '').trim());
+            });
+            var box = document.getElementById('ueb-verstehen');
+            if (box) box.innerHTML = uebVerstehenHtml(a, saetze, n);
+        }
+
+        function uebVerstehenHtml(a, saetze, n) {
+            if (!saetze.length) return '';
+            var s = saetze[n] || '', ue = a.arbeitSaetze[n] || '', erkl = a.satzErkl[n] || '';
+            var laeuft = state.uebSatzLaeuft === n;
+            var h = '<div class="ueb-verstehen">';
+            h += '<div class="wz-row" style="align-items:center;">'
+               + '<b>Satz ' + (n + 1) + ' / ' + saetze.length + '</b>'
+               + '<button class="wz-mini grau" onclick="uebSatzWahl(' + (n - 1) + ')"' + (n === 0 ? ' disabled' : '') + '>←</button>'
+               + '<button class="wz-mini grau" onclick="uebSatzWahl(' + (n + 1) + ')"' + (n >= saetze.length - 1 ? ' disabled' : '') + '>→</button>'
+               + '<span style="flex:1;"></span>'
+               + '<label class="wz-muted" style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox"' + (state.uebAutoSatz !== false ? ' checked' : '')
+               + ' onchange="state.uebAutoSatz=this.checked;localStorage.setItem(\'mw-autosatz\',this.checked?\'1\':\'0\')"> beim Anklicken automatisch übersetzen</label>'
+               + '</div>';
+            h += '<div class="wz-muted" style="margin-top:4px;font-size:11px;letter-spacing:.05em;text-transform:uppercase;">Hochdeutsch, satztreu</div>';
+            h += '<textarea class="input ueb-ta" id="ueb-satz" style="min-height:56px;" placeholder="' + (laeuft ? 'wird übersetzt…' : 'Präzise hochdeutsche Übersetzung dieses Satzes – Knopf drücken oder selber schreiben.') + '" '
+               + 'oninput="uebSatzFeld(this)" ondblclick="uebDoppelklick(this)">' + escHtml(ue) + '</textarea>';
+            h += '<div class="wz-muted" style="margin-top:6px;font-size:11px;letter-spacing:.05em;text-transform:uppercase;">Erklärung</div>';
+            h += '<div id="ueb-satz-erkl" style="font-size:13px;line-height:1.55;min-height:20px;">' + (laeuft && !erkl ? '<span class="wz-muted">…</span>' : (erkl ? kiMarkdown(erkl) : '<span class="wz-muted">noch keine – «verstehen» drücken oder unten nachfragen</span>')) + '</div>';
+            h += '<div class="wz-row" style="margin-top:8px;">'
+               + '<button class="wz-mini" onclick="uebSatzVerstehen(' + n + ')"' + (kiBereit() && !laeuft ? '' : ' disabled') + '>✨ ' + (ue ? 'neu verstehen' : 'verstehen') + '</button>'
+               + '<button class="wz-mini grau" onclick="uebSatzNachfrage(' + n + ')">💬 nachfragen</button>'
+               + '<span class="wz-muted" style="font-size:12px;">Übersetzung und Erklärung werden gespeichert.</span></div>';
+            return h + '</div>';
+        }
+
+        // Übersetzung + Erklärung für EINEN Satz, mit dem Satz davor als Zusammenhang
+        function uebSatzVerstehen(n) {
+            var p = uebP(), a = uebAbsObj();
+            if (!a) return;
+            if (!kiBereit()) { showToast('Kein API-Schlüssel – siehe Reiter KI', 'error'); return; }
+            var s = uebSaetze(a.orig);
+            uebSatzArraysAngleichen(a, s.length);
+            state.uebSatzLaeuft = n; uebVerstehenNeu();
+            var sys = 'Du bist Übersetzer und Lektor. Quellsprache: ' + p.quellsprache + '. Ein erfahrener Mundart-Übersetzer will EINEN Satz genau verstehen, bevor er ihn selbst in Mundart überträgt.\n'
+                + 'AUFGABE 1 – uebersetzung: Der Satz in präzises SCHWEIZER Hochdeutsch (nie ß, immer ss). Satztreu und genau, nichts weglassen, nichts glätten, keine Mundart.\n'
+                + 'AUFGABE 2 – erklaerung: Was man wissen muss, um den Satz richtig zu verstehen: veraltete oder mehrdeutige Wörter, Realien, Anspielungen, Ironie, Register, Bezüge auf den Satz davor. '
+                + 'Je Punkt «Stichwort: Erklärung», höchstens 4 Punkte, knapp. Ist der Satz einfach, schreib «nichts Besonderes».\n'
+                + 'Antworte NUR als JSON: {"uebersetzung":"…","erklaerung":"…"}';
+            var user = (n > 0 ? 'ZUSAMMENHANG (Satz davor): ' + s[n - 1] + '\n' + (a.arbeitSaetze[n - 1] ? 'DESSEN ÜBERSETZUNG: ' + a.arbeitSaetze[n - 1] + '\n' : '') : '')
+                + (n < s.length - 1 ? 'SATZ DANACH: ' + s[n + 1] + '\n' : '')
+                + 'SATZ: ' + s[n];
+            kiFrage(sys, user, 900, false).then(function(antw) {
+                var o = kiJson(antw) || {};
+                var ue = String(o.uebersetzung || '').trim();
+                if (!ue && !o.erklaerung) ue = String(antw || '').trim();
+                a.arbeitSaetze[n] = ue;
+                a.satzErkl[n] = String(o.erklaerung || '').trim();
+                a.arbeit = a.arbeitSaetze.map(function(x) { return (x || '').trim(); }).filter(function(x) { return x; }).join(' ');
+                state.uebSatzLaeuft = null;
+                uebMerken(); uebVerstehenNeu();
+                var el = document.getElementById('ueb-arbeit'); if (el) el.value = a.arbeit;
+            }).catch(function(e) { state.uebSatzLaeuft = null; uebVerstehenNeu(); showToast(e.message, 'error'); });
+        }
+
+        // Nachfragen zum Satz: Frage ins Gespräch rechts, mit Satzbezug
+        function uebSatzNachfrage(n) {
+            state.uebSatzN = n;
+            var el = document.getElementById('ueb-chat-eingabe');
+            if (el) { el.value = 'Zu Satz ' + (n + 1) + ': '; el.focus(); el.selectionStart = el.selectionEnd = el.value.length; }
+        }
+
         /* ---- Etappe 2: Verstehen ---- */
         function uebArbeit() {
             var p = uebP(), a = uebAbsObj();
@@ -5796,6 +5625,7 @@
                 if (!o || !o.uebersetzung) { showToast('Antwort nicht lesbar', 'error'); return; }
                 a.arbeit = String(o.uebersetzung);
                 if (o.erklaerungen && String(o.erklaerungen).trim()) a.kommentar = String(o.erklaerungen).trim();
+                a.arbeitSaetze = null;   // Satzverteilung aus dem neuen Absatztext neu aufbauen
                 uebMerken(); render();
                 showToast('✓ Arbeitsübersetzung erstellt', 'success');
             }).catch(function(e) { showToast(e.message, 'error'); });
@@ -5809,7 +5639,7 @@
             // Satz mit dem Wort herausschneiden
             var saetze = a.orig.split(/(?<=[.!?;])\s+/), satz = '';
             for (var i = 0; i < saetze.length; i++) if (saetze[i].indexOf(wort) >= 0) { satz = saetze[i]; break; }
-            state.uebWort = { wort: wort, text: '', laeuft: true };
+            state.uebWort = { wort: wort, text: '', laeuft: true, satz: satz };
             uebWortBox();
             var p = uebP();
             var sys = 'Du erklärst einem Übersetzer einzelne Wörter. Quellsprache: ' + p.quellsprache + '. '
@@ -5818,7 +5648,7 @@
               + 'Schweizer Hochdeutsch (nie ß). Knapp, ohne Vorrede, keine Aufzählungszeichen.';
             var user = 'WORT: ' + wort + '\nSATZ: ' + (satz || a.orig.slice(0, 400));
             kiFrage(sys, user, 400, false).then(function(antw) {
-                state.uebWort = { wort: wort, text: antw, laeuft: false };
+                state.uebWort = { wort: wort, text: antw, laeuft: false, satz: satz };
                 uebWortBox();
             }).catch(function(e) {
                 state.uebWort = { wort: wort, text: '⚠️ ' + e.message, laeuft: false };
@@ -5834,7 +5664,8 @@
             box.innerHTML = '<div style="border:1px solid var(--border-color);background:var(--bg-tertiary);border-radius:8px;padding:10px;margin-top:8px;font-size:13px;">'
                 + '<b>' + escHtml(w.wort) + '</b> '
                 + '<button class="wz-mini grau" style="float:right;" onclick="state.uebWort=null;uebWortBox();">✕</button><br>'
-                + (w.laeuft ? '<span class="wz-muted">wird nachgeschlagen…</span>' : kiMarkdown(w.text)) + '</div>';
+                + (w.laeuft ? '<span class="wz-muted">wird nachgeschlagen…</span>' : kiMarkdown(w.text))
+                + '<div style="margin-top:6px;"><button class="wz-mini grau" onclick="state.uebWbSatz=(state.uebWort||{}).satz||\'\';uebWbSuche(state.uebWort.wort)">📚 Fächer im Wörterbuch</button></div></div>';
         }
 
         function uebUebersicht() {
@@ -5933,43 +5764,171 @@
             uebWbSuche(w, true);
         }
 
-        function uebWbSuche(wort, schonGrundform) {
-            state.uebWb = { wort: wort, treffer: null, laeuft: true };
-            uebWbBox();
-            var lw = wort.toLowerCase();
-            // Kurzstämme unter 4 Buchstaben suchen zu viel Zufall («wei» steckt in weiss, weil, weinen)
-            var kand = (schonGrundform ? [lw] : uebLemmata(wort)).filter(function(k) { return k.length >= 4 || k === lw; });
-            var teile = kand.map(function(k) { return 'synonyme.ilike.' + encodeURIComponent('*' + k + '*'); });
-            teile.push('begriff.ilike.' + encodeURIComponent(lw));
-            supabaseCall('woerter?select=id,begriff,wortart,synonyme,bedeutung,beispielsatz&or=(' + teile.join(',') + ')&limit=80')
-                .then(function(d) {
+        /* ═══════════ WÖRTERBUCH-FÄCHER ═══════════
+           Ein Wort (deutsch oder Mundart) → alle Mundartwörter, die dieselbe Bedeutung tragen,
+           dazu passende Redewendungen. Gemeinsam genutzt von «Übersetzen» und «Überarbeiten».
+           Ausgang Mundart: das Wort steht selbst im Wörterbuch → über seine hochdeutschen Synonyme
+           werden die Geschwister gefunden («laufe» → gehen → tschumple, sekle, marschiere).
+           Ausgang Deutsch: das Wort wird als Synonym/Bedeutung gesucht (mit Grundform-Kandidaten). */
+        var FAECHER_REDEWENDUNG = 'Redewendungen & Sprichwörter';
+        var FAECHER_FELDER = 'id,begriff,wortart,synonyme,bedeutung,beispielsatz,kategorie,bemerkung';
+
+        function faecherSuche(wort, opts) {
+            opts = opts || {};
+            var lw = String(wort || '').trim().toLowerCase();
+            if (lw.length < 2) return Promise.resolve({ wort: wort, treffer: [], redewendungen: [], ausgang: [], hd: [] });
+            var ausgang = [];
+            // Stufe 1: Ist das Wort selbst ein Mundart-Stichwort?
+            var q1 = opts.nurDeutsch ? Promise.resolve([]) :
+                supabaseCall('woerter?select=' + FAECHER_FELDER + '&or=(begriff.ilike.' + encodeURIComponent(lw) + ',nebenform.ilike.' + encodeURIComponent(lw) + ')&limit=6');
+            return q1.then(function(eig) {
+                ausgang = eig || [];
+                var kand = [];
+                if (ausgang.length) {
+                    ausgang.forEach(function(e) {
+                        String(e.synonyme || '').toLowerCase().split(/\s*[,;]\s*/).forEach(function(x) {
+                            x = x.trim(); if (x.length >= 3 && kand.indexOf(x) < 0) kand.push(x);
+                        });
+                    });
+                    kand = kand.slice(0, 6);
+                } else {
+                    kand = (opts.schonGrundform ? [lw] : uebLemmata(wort)).filter(function(k) { return k.length >= 4 || k === lw; });
+                }
+                if (!kand.length) kand = [lw];
+                var teile = kand.map(function(k) { return 'synonyme.ilike.' + encodeURIComponent('*' + k + '*'); });
+                kand.slice(0, 2).forEach(function(k) { teile.push('bedeutung.ilike.' + encodeURIComponent('*' + k + '*')); });
+                if (!ausgang.length) teile.push('begriff.ilike.' + encodeURIComponent(lw));
+                return supabaseCall('woerter?select=' + FAECHER_FELDER + '&or=(' + teile.join(',') + ')&limit=120').then(function(d) {
                     d = d || [];
+                    var eigeneIds = {}; ausgang.forEach(function(e) { eigeneIds[e.id] = 1; });
                     d.forEach(function(t) {
-                        t._rang = 99;
-                        // Ein Synonym zählt als GANZES Wort («weit» trifft, «weiss» nicht).
-                        // Wie in der Wörterbuch-Suche zählen auch Synonyme, die mit dem Wort
-                        // BEGINNEN («weiter», «weitab») – aber schwächer gewichtet.
-                        var syns = (t.synonyme || '').toLowerCase().split(/\s*[,;]\s*/);
+                        t._rang = 99; t._grund = '';
+                        var syns = String(t.synonyme || '').toLowerCase().split(/\s*[,;]\s*/);
                         for (var i = 0; i < kand.length; i++) {
                             for (var j = 0; j < syns.length; j++) {
-                                var s = syns[j];
-                                if (s === kand[i] || s.split(/\s+/)[0] === kand[i])   // auch «weit weg»
-                                    t._rang = Math.min(t._rang, i);
-                                else if (i < 2 && s.indexOf(kand[i]) === 0)           // beginnt damit
-                                    t._rang = Math.min(t._rang, 30 + i);
+                                var sy = syns[j];
+                                if (sy === kand[i] || sy.split(/\s+/)[0] === kand[i]) { if (i < t._rang) { t._rang = i; t._grund = kand[i]; } }
+                                else if (i < 2 && sy.indexOf(kand[i]) === 0) { if (30 + i < t._rang) { t._rang = 30 + i; t._grund = kand[i]; } }
+                            }
+                        }
+                        if (t._rang === 99) {
+                            var bed = String(t.bedeutung || '').toLowerCase();
+                            for (var k = 0; k < Math.min(2, kand.length); k++) {
+                                if (new RegExp('(^|[^a-zäöüß])' + kand[k].replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-zäöüß]|$)').test(bed)) { t._rang = 50 + k; t._grund = kand[k]; break; }
                             }
                         }
                         if ((t.begriff || '').toLowerCase() === lw) t._rang = 0;
                     });
-                    d = d.filter(function(t) { return t._rang < 99; });
-                    d.sort(function(x, y) { return x._rang - y._rang; });
-                    if (!d.length && !schonGrundform && kiBereit()) { uebWbGrundform(wort); return; }
-                    state.uebWb = { wort: wort, treffer: d.slice(0, 12), laeuft: false, grundform: schonGrundform ? wort : null };
-                    uebWbBox();
-                }).catch(function() {
-                    state.uebWb = { wort: wort, treffer: [], laeuft: false };
-                    uebWbBox();
+                    d = d.filter(function(t) { return t._rang < 99 && !eigeneIds[t.id]; });
+                    d.sort(function(x, y) { return x._rang - y._rang || String(x.begriff).localeCompare(String(y.begriff)); });
+                    var redew = d.filter(function(t) { return t.kategorie === FAECHER_REDEWENDUNG || /\s/.test(String(t.begriff || '').trim()); });
+                    var woert = d.filter(function(t) { return redew.indexOf(t) < 0; });
+                    return { wort: wort, hd: kand, ausgang: ausgang, treffer: woert.slice(0, 24), redewendungen: redew.slice(0, 12) };
                 });
+            });
+        }
+
+        // Die KI wählt aus dem Fächer die zwei, drei Wörter, die IN DIESEM SATZ tragen – nur aus dem Wörterbuch
+        function faecherKiAuswahl(f, satz) {
+            var alle = f.treffer.concat(f.redewendungen);
+            if (!alle.length) return Promise.resolve([]);
+            var liste = alle.map(function(t) {
+                return '- ' + t.begriff + (t.wortart ? ' (' + t.wortart + ')' : '') + ': ' + String(t.bedeutung || t.synonyme || '').slice(0, 100)
+                     + (t.beispielsatz ? ' | Bsp: ' + String(t.beispielsatz).slice(0, 90) : '');
+            }).join('\n');
+            var sys = 'Du berätst einen erfahrenen Mundart-Autor (Luzern/Aargau/Solothurn/Bern). Er sucht für ein Wort im gegebenen Satz '
+                + 'eine Entsprechung aus SEINEM Wörterbuch. Wähle aus der Liste die 2–4 Einträge, die in diesem Satz wirklich tragen – '
+                + 'nach Ton, Register, Bild und Rhythmus. Erfinde nichts, nimm nur Einträge aus der Liste. '
+                + 'Antworte NUR als JSON-Array: [{"begriff":"…","warum":"höchstens 12 Wörter"}]';
+            var user = 'WORT: ' + f.wort + (f.hd.length ? ' (Bedeutung: ' + f.hd.join(', ') + ')' : '')
+                + '\nSATZ: ' + (satz || '(kein Satz)') + '\n\nWÖRTERBUCH:\n' + liste;
+            return kiFrage(sys, user, 500, false).then(function(a) {
+                var arr = kiJson(a);
+                if (!Array.isArray(arr)) return [];
+                var da = {}; alle.forEach(function(t) { da[String(t.begriff).toLowerCase()] = t; });
+                return arr.filter(function(x) { return x && x.begriff && da[String(x.begriff).toLowerCase()]; })
+                          .map(function(x) { return { begriff: da[String(x.begriff).toLowerCase()].begriff, warum: String(x.warum || '') }; });
+            });
+        }
+
+        // Darstellung eines Fächers. ziel: JS-Ausdruck (als String) für den Klick auf ein Wort, z. B. "uebEinfuegen(W)"
+        function faecherHtml(f, opts) {
+            opts = opts || {};
+            var h = '';
+            var kiWahl = {}; (f.ki || []).forEach(function(x) { kiWahl[x.begriff.toLowerCase()] = x.warum; });
+            var eintrag = function(t) {
+                var b = escHtml(t.begriff || '');
+                var klick = opts.klick ? ' onclick="' + opts.klick.replace('W', "'" + b.replace(/'/g, '&#39;') + "'") + '"' : '';
+                var w = kiWahl[String(t.begriff).toLowerCase()];
+                return '<div class="fae-eintrag' + (w ? ' fae-ki' : '') + '">'
+                     + '<span class="fae-wort"' + klick + ' title="' + (opts.klick ? 'einsetzen' : '') + '">' + b + '</span>'
+                     + (t.wortart ? ' <span class="wz-muted">' + escHtml(t.wortart) + '</span>' : '')
+                     + (t._grund ? ' <span class="fae-grund">' + escHtml(t._grund) + '</span>' : '')
+                     + (w ? '<div class="fae-warum">✨ ' + escHtml(w) + '</div>' : '')
+                     + (t.bedeutung ? '<div class="wz-muted">' + escHtml(String(t.bedeutung).slice(0, 110)) + '</div>' : '')
+                     + (t.beispielsatz ? '<div class="fae-bsp">' + escHtml(String(t.beispielsatz).slice(0, 130)) + '</div>' : '')
+                     + '</div>';
+            };
+            if (f.ausgang && f.ausgang.length) {
+                h += '<div class="wz-muted" style="margin-top:4px;">«' + escHtml(f.ausgang[0].begriff) + '» steht im Wörterbuch'
+                   + (f.hd.length ? ' – Bedeutung: <i>' + escHtml(f.hd.join(', ')) + '</i>' : '') + '</div>';
+            } else if (f.hd && f.hd.length && f.hd[0] !== String(f.wort).toLowerCase()) {
+                h += '<div class="wz-muted" style="margin-top:4px;">gesucht als: ' + escHtml(f.hd.slice(0, 3).join(', ')) + '</div>';
+            }
+            if (!f.treffer.length && !f.redewendungen.length) {
+                h += '<div class="wz-muted" style="margin-top:6px;">Nichts gefunden.</div>';
+                return h;
+            }
+            if (f.ki && f.ki.length) {
+                h += '<div class="fae-abschnitt">✨ Passt hier</div>';
+                f.ki.forEach(function(x) {
+                    var t = f.treffer.concat(f.redewendungen).filter(function(y) { return y.begriff.toLowerCase() === x.begriff.toLowerCase(); })[0];
+                    if (t) h += eintrag(t);
+                });
+            }
+            if (f.treffer.length) {
+                h += '<div class="fae-abschnitt">Wörter (' + f.treffer.length + ')</div><div class="fae-liste">';
+                f.treffer.forEach(function(t) { if (!kiWahl[String(t.begriff).toLowerCase()]) h += eintrag(t); });
+                h += '</div>';
+            }
+            if (f.redewendungen.length) {
+                h += '<div class="fae-abschnitt">Redewendungen (' + f.redewendungen.length + ')</div><div class="fae-liste">';
+                f.redewendungen.forEach(function(t) { if (!kiWahl[String(t.begriff).toLowerCase()]) h += eintrag(t); });
+                h += '</div>';
+            }
+            return h;
+        }
+
+        // Übersetzen: Fächer zum deutschen Wort (Doppelklick in der Übersetzung / Suchfeld)
+        function uebWbSuche(wort, schonGrundform) {
+            state.uebWb = { wort: wort, laeuft: true };
+            uebWbBox();
+            faecherSuche(wort, { schonGrundform: schonGrundform, nurDeutsch: true }).then(function(f) {
+                if (!f.treffer.length && !f.redewendungen.length && !schonGrundform && kiBereit()) { uebWbGrundform(wort); return; }
+                f.laeuft = false; f.grundform = schonGrundform ? wort : null;
+                state.uebWb = f;
+                uebWbBox();
+            }).catch(function() { state.uebWb = { wort: wort, treffer: [], redewendungen: [], hd: [], ausgang: [], laeuft: false }; uebWbBox(); });
+        }
+
+        // Ein Wort aus dem Fächer an der Schreibmarke in «Deine Fassung» einsetzen
+        function uebEinfuegen(wort) {
+            var ta = document.getElementById('ueb-eigene');
+            if (!ta) { if (navigator.clipboard) navigator.clipboard.writeText(wort); showToast('«' + wort + '» kopiert', 'success'); return; }
+            var a = ta.selectionStart, b = ta.selectionEnd, v = ta.value;
+            var vor = v.slice(0, a), nach = v.slice(b);
+            var ins = (vor && !/\s$/.test(vor) ? ' ' : '') + wort + (nach && !/^[\s.,;:!?]/.test(nach) ? ' ' : '');
+            ta.value = vor + ins + nach;
+            ta.focus(); ta.selectionStart = ta.selectionEnd = (vor + ins).length;
+            uebFeld('eigene', ta.value);
+        }
+
+        function uebWbKi() {
+            var f = state.uebWb; if (!f || f.laeuft) return;
+            if (!kiBereit()) { showToast('Kein API-Schlüssel – siehe Reiter KI', 'error'); return; }
+            f.kiLaeuft = true; uebWbBox();
+            faecherKiAuswahl(f, state.uebWbSatz || '').then(function(w) { f.ki = w; f.kiLaeuft = false; uebWbBox(); })
+                .catch(function(e) { f.kiLaeuft = false; showToast(e.message, 'error'); uebWbBox(); });
         }
 
         // Zweite Stufe: die KI bestimmt die Grundform AUS DEM SATZ (weite Grenze → weit,
@@ -5988,9 +5947,9 @@
                     var g = (a || '').trim().split(/\s/)[0].replace(/[^A-Za-zÄÖÜäöüß-]/g, '');
                     if (g && g.toLowerCase() !== wort.toLowerCase()) uebWbSuche(g, true);
                     else if (g) uebWbSuche(g, true);
-                    else { state.uebWb = { wort: wort, treffer: [], laeuft: false }; uebWbBox(); }
+                    else { state.uebWb = { wort: wort, treffer: [], redewendungen: [], hd: [], ausgang: [], laeuft: false }; uebWbBox(); }
                 })
-                .catch(function() { state.uebWb = { wort: wort, treffer: [], laeuft: false }; uebWbBox(); });
+                .catch(function() { state.uebWb = { wort: wort, treffer: [], redewendungen: [], hd: [], ausgang: [], laeuft: false }; uebWbBox(); });
         }
 
         function uebWbBox() {
@@ -5998,27 +5957,20 @@
             if (!box) return;
             var s = state.uebWb;
             if (!s) { box.innerHTML = ''; return; }
-            var h = '<div style="border:1px solid var(--border-color);background:var(--bg-tertiary);border-radius:8px;padding:10px;margin-top:8px;font-size:13px;">'
-                  + '<b>Im Wörterbuch zu «' + escHtml(s.wort) + '»</b>'
+            var h = '<div class="fae-box">'
+                  + '<b>Fächer zu «' + escHtml(s.wort) + '»</b>'
                   + (s.grundform ? ' <span class="wz-muted">(Grundform)</span>' : '')
                   + ' <button class="wz-mini grau" style="float:right;" onclick="state.uebWb=null;uebWbBox();">✕</button>';
             if (s.laeuft) {
                 h += '<div class="wz-muted">' + (s.sucheGrundform ? 'bestimme die Grundform aus dem Satz…' : 'suche…') + '</div>';
             } else {
-                if (!s.treffer || !s.treffer.length) {
-                    h += '<div class="wz-muted" style="margin-top:6px;">Nichts gefunden. Frag im Gespräch rechts nach anderen Wendungen – oder lass im Netz suchen.</div>';
-                } else {
-                    s.treffer.forEach(function(t) {
-                        h += '<div style="margin-top:7px;border-top:1px solid var(--border-color);padding-top:6px;">'
-                           + '<b>' + escHtml(t.begriff || '') + '</b>'
-                           + (t.wortart ? ' <span class="wz-muted">(' + escHtml(t.wortart) + ')</span>' : '')
-                           + (t.bedeutung ? '<br><span class="wz-muted">' + escHtml(String(t.bedeutung).slice(0, 90)) + '</span>' : '')
-                           + (t.beispielsatz ? '<br><i>' + escHtml(String(t.beispielsatz).slice(0, 110)) + '</i>' : '')
-                           + '</div>';
-                    });
-                }
+                h += faecherHtml(s, { klick: 'uebEinfuegen(W)' });
+                h += '<div class="wz-row" style="margin-top:8px;">';
+                if ((s.treffer.length || s.redewendungen.length) && kiBereit() && !s.ki)
+                    h += '<button class="wz-mini" onclick="uebWbKi()"' + (s.kiLaeuft ? ' disabled' : '') + '>' + (s.kiLaeuft ? '… wählt' : '✨ Welche passen hier?') + '</button>';
                 if (!s.grundform && kiBereit())
-                    h += '<div style="margin-top:8px;"><button class="wz-mini grau" onclick="uebWbGrundform(state.uebWb.wort)">🤖 Grundform aus dem Satz bestimmen und neu suchen</button></div>';
+                    h += '<button class="wz-mini grau" onclick="uebWbGrundform(state.uebWb.wort)">🤖 Grundform aus dem Satz bestimmen</button>';
+                h += '<span class="wz-muted" style="font-size:12px;">Klick auf ein Wort setzt es in deine Fassung ein.</span></div>';
             }
             h += '</div>';
             box.innerHTML = h;
@@ -6048,7 +6000,9 @@
                   + 'Alternativen und Wendungen diskutieren. Ungefragt korrigierst du nichts.\n'
                   + 'Antworte knapp und direkt, Fliesstext, Schweizer Hochdeutsch (nie ß), ohne Vorrede.';
             var glossarText = (p.glossar || []).map(function(g) { return g.von + ' = ' + g.zu; }).join('; ');
-            var kontext = 'ORIGINAL (' + p.quellsprache + '):\n' + a.orig
+            var aktSatz = (uebSaetze(a.orig)[state.uebSatzN || 0] || '').trim();
+            var kontext = (aktSatz ? 'ANGEKLICKTER SATZ (darauf bezieht sich «dieser Satz»): ' + aktSatz + '\n\n' : '')
+                        + 'ORIGINAL (' + p.quellsprache + '):\n' + a.orig
                 + '\n\nARBEITSÜBERSETZUNG:\n' + (a.arbeit || '—')
                 + '\n\nSEINE AKTUELLE FASSUNG:\n' + (a.eigene || '— (noch leer)')
                 + (glossarText ? '\n\nGLOSSAR (feste Übersetzungen): ' + glossarText : '');
@@ -6361,14 +6315,30 @@
                 } else if (!state.uebListe.length) {
                     h += '<p class="wz-muted">Noch keine Projekte.</p>';
                 } else {
-                    state.uebListe.forEach(function(pr) {
-                        h += '<div class="wz-row" style="border-top:1px solid var(--border-color);padding:8px 0;align-items:center;">'
+                    var aktive = state.uebListe.filter(function(pr) { return !pr.archiviert; });
+                    var archiv = state.uebListe.filter(function(pr) { return pr.archiviert; });
+                    if (!aktive.length) h += '<p class="wz-muted">Keine aktiven Projekte.</p>';
+                    var zeile = function(pr, imArchiv) {
+                        var t = pr.id, tt = escHtml(pr.titel).replace(/'/g, '&#39;');
+                        return '<div class="wz-row" style="border-top:1px solid var(--border-color);padding:8px 0;align-items:center;'
+                           + (imArchiv ? 'opacity:.7;' : '') + '">'
                            + '<b>' + escHtml(pr.titel) + '</b>'
                            + '<span class="wz-muted">' + escHtml(pr.quellsprache) + ' → ' + escHtml(pr.zielsprache)
                            + ' · zuletzt ' + escHtml(String(pr.updated_at || '').slice(0, 10)) + '</span>'
                            + '<span style="flex:1;"></span>'
-                           + '<button class="btn" onclick="uebProjektOeffnen(\'' + pr.id + '\')">öffnen</button></div>';
-                    });
+                           + (imArchiv
+                               ? '<button class="wz-mini grau" onclick="uebProjektArchivieren(\'' + t + '\', false)">zurückholen</button>'
+                               : '<button class="btn" onclick="uebProjektOeffnen(\'' + t + '\')">öffnen</button>'
+                                 + '<button class="wz-mini grau" title="Aus der Liste nehmen, bleibt gespeichert" onclick="uebProjektArchivieren(\'' + t + '\', true)">archivieren</button>')
+                           + '<button class="wz-mini grau" style="color:#dc2626;" title="Endgültig löschen" onclick="uebProjektLoeschen(\'' + t + '\', \'' + tt + '\')">löschen</button>'
+                           + '</div>';
+                    };
+                    aktive.forEach(function(pr) { h += zeile(pr, false); });
+                    if (archiv.length) {
+                        h += '<details style="margin-top:10px;"><summary class="wz-muted" style="cursor:pointer;">Archiv (' + archiv.length + ')</summary>';
+                        archiv.forEach(function(pr) { h += zeile(pr, true); });
+                        h += '</details>';
+                    }
                 }
                 h += '<div class="wz-row" style="margin-top:14px;">';
                 h += '<button class="btn" onclick="uebNeuModal()">➕ Neues Projekt</button>';
@@ -6415,46 +6385,51 @@
             h += '<span class="wz-muted">' + fertigKap + '/' + nAbs + ' fertig in diesem Kapitel</span>';
             h += '</div></div>';
 
-            // Drei Spalten
-            h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;align-items:start;">';
+            // Zwei Spalten: Original (mit Verstehensstufe zum angeklickten Satz) · Deine Fassung
+            var saetze = uebSaetze(a.orig);
+            uebSatzArraysAngleichen(a, saetze.length);
+            if (state.uebSatzN == null || state.uebSatzN >= saetze.length) state.uebSatzN = 0;
+            var nS = state.uebSatzN;
+            h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;align-items:start;">';
 
-            // 1: Original + Erklärungen
-            h += '<div class="wz-box"><h3>Original <span class="wz-muted" style="font-weight:normal;">(Wort anklicken zum Nachschlagen)</span></h3>';
-            h += '<div style="line-height:1.6;font-size:14px;">' + uebOrigHtml(a.orig) + '</div>';
+            // 1: Original
+            h += '<div class="wz-box"><h3>Original <span class="wz-muted" style="font-weight:normal;">(Satz anklicken → Übersetzung und Erklärung · Wort anklicken → Nachschlagen)</span></h3>';
+            h += '<div style="line-height:1.7;font-size:14px;">';
+            saetze.forEach(function(sz, i) {
+                var hat = (a.arbeitSaetze[i] || '').trim() ? ' hat' : '';
+                h += '<span class="ueb-satz' + (i === nS ? ' aktiv' : '') + hat + '" onclick="uebSatzWahl(' + i + ', event)">' + uebOrigHtml(sz) + '</span> ';
+            });
+            h += '</div>';
             h += '<div id="ueb-wort-box"></div>';
-            h += '<h3 style="margin-top:14px;">Erklärungen</h3>';
-            h += '<textarea class="input ueb-ta" style="min-height:90px;" placeholder="Historisches, Kulturelles, doppelte Böden – kommt mit der Arbeitsübersetzung, du kannst ergänzen." '
-               + 'oninput="uebFeld(\'kommentar\',this.value);uebAuto(this)">' + escHtml(a.kommentar || '') + '</textarea></div>';
+            // Verstehensstufe zum aktiven Satz
+            h += '<div id="ueb-verstehen">' + uebVerstehenHtml(a, saetze, nS) + '</div>';
+            // Ganzer Absatz auf Wunsch
+            h += '<details style="margin-top:12px;"' + (state.uebAlles ? ' open' : '') + ' ontoggle="state.uebAlles=this.open">'
+               + '<summary class="wz-muted" style="cursor:pointer;">Ganzer Absatz: Arbeitsübersetzung und Erklärungen</summary>';
+            h += '<textarea class="input ueb-ta" id="ueb-arbeit" style="margin-top:8px;" placeholder="Genaue hochdeutsche Übersetzung des ganzen Absatzes (entsteht aus den Sätzen, du kannst sie hier auch am Stück redigieren)." '
+               + 'oninput="uebFeld(\'arbeit\',this.value);uebAuto(this)" ondblclick="uebDoppelklick(this)">' + escHtml(a.arbeit || '') + '</textarea>';
+            h += '<div class="wz-row" style="margin-top:6px;">'
+               + '<button class="wz-mini" onclick="uebArbeit()"' + (kiBereit() ? '' : ' disabled title="Kein API-Schlüssel"') + '>✨ ganzen Absatz übersetzen + erklären</button></div>';
+            h += '<textarea class="input ueb-ta" style="min-height:80px;margin-top:8px;" placeholder="Erklärungen zum Absatz – Historisches, Kulturelles, doppelte Böden." '
+               + 'oninput="uebFeld(\'kommentar\',this.value);uebAuto(this)">' + escHtml(a.kommentar || '') + '</textarea>';
+            h += '</details>';
+            h += '</div>';
 
-            // 2: Arbeitsübersetzung
-            h += '<div class="wz-box"><h3>Arbeitsübersetzung <span class="wz-muted" style="font-weight:normal;">(präzis, redigierbar)</span></h3>';
-            if (state.uebSatzAn) {
-                h += uebSatzHtml(a);
-            } else {
-                h += '<textarea class="input ueb-ta" id="ueb-arbeit" placeholder="Genaue hochdeutsche Übersetzung – Knopf drücken, selber schreiben oder Satz für Satz." '
-                   + 'oninput="uebFeld(\'arbeit\',this.value);uebAuto(this)" ondblclick="uebDoppelklick(this)">' + escHtml(a.arbeit || '') + '</textarea>';
-                h += '<div class="wz-row" style="margin-top:8px;">';
-                h += '<button class="btn" onclick="uebArbeit()"' + (kiBereit() ? '' : ' disabled title="Kein API-Schlüssel"') + '>✨ Arbeitsübersetzung + Erklärungen</button>';
-                h += '<button class="wz-mini grau" onclick="uebSatzModus()">📝 Satz für Satz</button>';
-                if (p.zielsprache === 'Mundart') h += '<span class="wz-muted">Doppelklick auf ein Wort → deine Mundartwörter dazu.</span>';
-                h += '</div>';
-            }
+            // 2: Eigene Fassung + Fächer + Gespräch
+            h += '<div class="wz-box"><h3>Deine Fassung <span class="wz-muted" style="font-weight:normal;">(' + escHtml(p.zielsprache) + ')</span></h3>';
+            h += '<textarea class="input ueb-ta" id="ueb-eigene" placeholder="Hier übersetzt du. Doppelklick auf ein Wort öffnet den Wörterbuch-Fächer; unten kannst du die KI befragen." '
+               + 'oninput="uebFeld(\'eigene\',this.value);uebAuto(this)" ondblclick="uebDoppelklick(this)">' + escHtml(a.eigene || '') + '</textarea>';
+            h += '<div id="ueb-glossar-hinweis"></div>';
             if (p.zielsprache === 'Mundart') {
                 h += '<div class="wz-row" style="margin-top:8px;">'
-                   + '<input type="text" id="ueb-wb-eingabe" class="input" style="flex:1;" placeholder="Deutsche Entsprechung suchen (Grundform, z. B. «weit»)…" '
+                   + '<input type="text" id="ueb-wb-eingabe" class="input" style="flex:1;" placeholder="Wörterbuch-Fächer: deutsches Wort in der Grundform, z. B. «gehen» → go, laufe, tschumple, sekle …" '
                    + 'onkeypress="if(event.key===\'Enter\'){event.preventDefault();uebWbHand();}">'
-                   + '<button class="wz-mini" onclick="uebWbHand()">suchen</button></div>';
+                   + '<button class="wz-mini" onclick="uebWbHand()">📚 Fächer</button></div>';
             }
-            h += '<div id="ueb-wb-box"></div></div>';
-
-            // 3: Eigene Fassung + Chat
-            h += '<div class="wz-box"><h3>Deine Fassung <span class="wz-muted" style="font-weight:normal;">(' + escHtml(p.zielsprache) + ')</span></h3>';
-            h += '<textarea class="input ueb-ta" id="ueb-eigene" placeholder="Hier übersetzt du. Revidiere, bis es sitzt – unten kannst du die KI dazu befragen." '
-               + 'oninput="uebFeld(\'eigene\',this.value);uebAuto(this)">' + escHtml(a.eigene || '') + '</textarea>';
-            h += '<div id="ueb-glossar-hinweis"></div>';
+            h += '<div id="ueb-wb-box"></div>';
             h += '<div id="ueb-chat-log" style="max-height:260px;overflow:auto;margin-top:10px;"></div>';
             h += '<div class="wz-row" style="margin-top:8px;">';
-            h += '<textarea id="ueb-chat-eingabe" class="input" rows="2" style="flex:1;" placeholder="z. B. «Stimmt der Inhalt noch?» oder «mach us em Schachtelsatz zwee Sätz»" '
+            h += '<textarea id="ueb-chat-eingabe" class="input" rows="2" style="flex:1;" placeholder="Nachfragen – zum angeklickten Satz, zum Absatz, zu einem Wort: «Was ist hier gemeint?», «Gibt es dafür ein Bild?», «Recherchier den Ausdruck»" '
                + 'onkeypress="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();uebChatSenden();}"></textarea>';
             h += '<button class="btn" onclick="uebChatSenden()"' + (kiBereit() ? '' : ' disabled') + '>Senden</button>';
             h += '</div>';
@@ -6485,29 +6460,73 @@
 
 
         // Admin
+        // Drei Arbeitsplätze: Wörterbuch pflegen · Überarbeiten (eigene Mundarttexte) · Übersetzen (fremde Texte)
+        // Die Unter-Reiter behalten ihre alten Schlüssel in state.adminTab.
+        var ADMIN_GRUPPEN = {
+            woerterbuch: { titel: '📚 Wörterbuch', start: 'freigaben',
+                unter: [['freigaben', 'Freigaben'], ['tabelle', 'Tabelle'], ['wbgegen', '🧪 Gegenprüfung'], ['neu', '➕ Neues Wort'], ['export', 'Export']] },
+            ueberarbeiten: { titel: '✍️ Überarbeiten', start: 'stueck',
+                unter: [['stueck', '📄 Text oder Stück'], ['pruefen', '🔍 Feinprüfung']] },
+            uebersetzen: { titel: '📖 Übersetzen', start: 'uebersetzen', unter: [] },
+            ki: { titel: '⚙️ KI', start: 'ki', unter: [] }
+        };
+        function adminGruppeVon(tab) {
+            var g = null;
+            Object.keys(ADMIN_GRUPPEN).forEach(function(k) {
+                if (ADMIN_GRUPPEN[k].start === tab || ADMIN_GRUPPEN[k].unter.some(function(u) { return u[0] === tab; })) g = k;
+            });
+            return g || 'woerterbuch';
+        }
+
         function renderAdmin() {
             var pendingCount = state.pendingChanges.length;
+            if (state.adminTab === 'werkstatt') state.adminTab = 'uebersetzen';      // alte Werkstatt → Übersetzen
+            if (state.adminTab === 'pruefen' && !kiBereit()) state.adminTab = 'stueck'; // Feinprüfung braucht die KI
+            var gruppe = adminGruppeVon(state.adminTab);
+
             var tabs = '<div class="tabs">';
-            tabs += '<button class="tab-btn' + (state.adminTab === 'freigaben' ? ' active' : '') + '" onclick="changeAdminTab(\'freigaben\')">Freigaben' + (pendingCount > 0 ? '<span class="pending-badge">' + pendingCount + '</span>' : '') + '</button>';
-            tabs += '<button class="tab-btn' + (state.adminTab === 'tabelle' ? ' active' : '') + '" onclick="changeAdminTab(\'tabelle\')">Tabelle</button>';
-            if (kiBereit()) tabs += '<button class="tab-btn' + (state.adminTab === 'pruefen' ? ' active' : '') + '" onclick="changeAdminTab(\'pruefen\')">🔍 Prüfen</button>';
-            tabs += '<button class="tab-btn' + (state.adminTab === 'stueck' ? ' active' : '') + '" onclick="changeAdminTab(\'stueck\')">📄 Stück</button>';
-            tabs += '<button class="tab-btn' + (state.adminTab === 'wbgegen' ? ' active' : '') + '" onclick="changeAdminTab(\'wbgegen\')">🧪 Wörterbuch</button>';
-            tabs += '<button class="tab-btn' + (state.adminTab === 'ki' ? ' active' : '') + '" onclick="changeAdminTab(\'ki\')">🤖 KI</button>';
-            tabs += '<button class="tab-btn' + (state.adminTab === 'uebersetzen' ? ' active' : '') + '" onclick="changeAdminTab(\'uebersetzen\')">📖 Übersetzen</button>';
-            tabs += '<button class="tab-btn' + (state.adminTab === 'export' ? ' active' : '') + '" onclick="changeAdminTab(\'export\')">Export</button>';
+            Object.keys(ADMIN_GRUPPEN).forEach(function(k) {
+                var g = ADMIN_GRUPPEN[k];
+                var badge = (k === 'woerterbuch' && pendingCount > 0) ? '<span class="pending-badge">' + pendingCount + '</span>' : '';
+                tabs += '<button class="tab-btn' + (gruppe === k ? ' active' : '') + '" onclick="changeAdminTab(\'' + g.start + '\')">' + g.titel + badge + '</button>';
+            });
             tabs += '<button class="tab-btn" onclick="handleLogout()" style="margin-left:auto;">🔒 Abmelden</button>';
             tabs += '</div>';
+
+            var unter = ADMIN_GRUPPEN[gruppe].unter;
+            if (unter.length) {
+                tabs += '<div class="tabs sub">';
+                unter.forEach(function(u) {
+                    if (u[0] === 'pruefen' && !kiBereit()) return;
+                    var badge = (u[0] === 'freigaben' && pendingCount > 0) ? '<span class="pending-badge">' + pendingCount + '</span>' : '';
+                    tabs += '<button class="tab-btn' + (state.adminTab === u[0] ? ' active' : '') + '" onclick="changeAdminTab(\'' + u[0] + '\')">' + u[1] + badge + '</button>';
+                });
+                tabs += '</div>';
+            }
+
             if (state.adminTab === 'freigaben') return tabs + renderFreigaben(pendingCount);
             if (state.adminTab === 'tabelle') return tabs + renderAdminTable();
-            if (state.adminTab === 'pruefen' && !kiBereit()) state.adminTab = 'ki';   // Prüfen braucht die KI
             if (state.adminTab === 'stueck') return tabs + renderStueck();
             if (state.adminTab === 'wbgegen') return tabs + '<div class="wz-wrap">' + renderWbGegen() + '</div>';
+            if (state.adminTab === 'neu') return tabs + renderNeuesWortTab();
             if (state.adminTab === 'pruefen') return tabs + renderPruefen();
             if (state.adminTab === 'ki') return tabs + renderKI();
-            if (state.adminTab === 'werkstatt') { state.adminTab = 'uebersetzen'; }   // alte Werkstatt → Übersetzen
             if (state.adminTab === 'uebersetzen') return tabs + renderUebersetzen();
             return tabs + renderExportTab();
+        }
+
+        // Unter-Reiter «Neues Wort»: Maske öffnen, Wort anreichern, Schreibweisen-Profil
+        function renderNeuesWortTab() {
+            var h = '<div class="wz-wrap">';
+            h += '<div class="wz-box"><h3>➕ Neues Wort</h3>';
+            h += '<p class="wz-muted" style="margin-bottom:10px;">Ein Wort eintippen und die Maske öffnen. Die KI füllt Reim, Synonyme, Bedeutung und Beispielsatz nach der Hausnorm '
+               + 'und nach deinem Schreibweisen-Profil aus; die Maske zeigt daneben die ähnlichsten bestehenden Einträge.</p>';
+            h += '<div class="wz-row"><input class="input" id="neu-wort" placeholder="Mundartwort" style="max-width:280px;" '
+               + 'onkeydown="if(event.key===\'Enter\')adminNeuerEintrag(this.value.trim())">'
+               + '<button class="btn" onclick="adminNeuerEintrag(document.getElementById(\'neu-wort\').value.trim())">Maske öffnen</button></div>';
+            h += '</div>';
+            h += profilBoxHtml();
+            return h + '</div>';
         }
         
         function renderFreigaben(count) {
@@ -6790,10 +6809,6 @@
             if (el) el.addEventListener('input', function(e) { state.wkZiel = e.target.value; });
             el = document.getElementById('wk-quelle-ta');
             if (el) el.addEventListener('input', function(e) { state.wkQuelle = e.target.value; });
-            el = document.getElementById('wk-sprache');
-            if (el) el.addEventListener('change', function(e) { state.wkSprache = e.target.value; });
-            el = document.getElementById('wk-chat-eingabe');
-            if (el) el.addEventListener('keypress', function(e) { if (e.key === 'Enter') kiChatSenden(); });
         }
         
         /* Das Filterobjekt darf nie Löcher haben – sonst stürzt der Aufbau der
