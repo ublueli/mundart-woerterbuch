@@ -4277,6 +4277,8 @@
             });
         }
 
+        function escAttr(s) { return String(s || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;'); }
+
         // JSON aus einer KI-Antwort holen – auch wenn Prosa davor oder danach steht.
         // Sucht ausgeglichene {…}- bzw. […]-Blöcke und nimmt den grössten, der sich parsen lässt.
         function kiJson(text) {
@@ -4308,6 +4310,17 @@
 
         /* ---- KI-Textprüfung ---- */
         // (Die frühere «Text mit KI prüfen»-Funktion ist in den Reiter «Überarbeiten» aufgegangen.)
+
+        var KI_SPRACHREGEL =
+            'SPRACHE DER FELDER – das ist streng zu beachten:\n'
+          + '- In MUNDART geschrieben werden nur: begriff, nebenform, beispielsatz.\n'
+          + '- In HOCHDEUTSCH geschrieben werden: bedeutung, bemerkung, synonyme, wortart, kategorie.\n'
+          + '  Die Bemerkung ist ein redaktioneller Kommentar und steht IMMER in Hochdeutsch, nie in Mundart. '
+          + 'Zitierte Mundartwendungen darin stehen in «Guillemets» und dürfen Mundart sein.\n'
+          + '- reim und nebenform_reim sind blosse Lautfolgen und folgen der Mundartschreibung.\n'
+          + '- Das Hochdeutsch ist SCHWEIZER Hochdeutsch: nie ß, immer ss (heisst, gross, äusserst, ausserordentlich, '
+          + 'wahrheitsgemäss, Strasse, dass). Als Anführungszeichen «Guillemets». Das gilt ausnahmslos in allen Feldern.\n\n';
+
 
         /* ═══════════ SCHREIBWEISEN-PROFIL ═══════════
            Aus dem ganzen Wörterbuch (Stichwörter, Partizipien, Beispielsätze) wird gezählt,
