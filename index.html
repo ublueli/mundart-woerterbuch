@@ -4277,13 +4277,33 @@
             });
         }
 
+        // JSON aus einer KI-Antwort holen – auch wenn Prosa davor oder danach steht.
+        // Sucht ausgeglichene {…}- bzw. […]-Blöcke und nimmt den grössten, der sich parsen lässt.
         function kiJson(text) {
             if (!text) return null;
             var m = text.match(/```(?:json)?\s*([\s\S]*?)```/);
             var s = m ? m[1] : text;
+            var kandidaten = [];
+            for (var i = 0; i < s.length; i++) {
+                var c = s.charAt(i);
+                if (c !== '{' && c !== '[') continue;
+                var tiefe = 0, inStr = false, esc = false;
+                for (var j = i; j < s.length; j++) {
+                    var d = s.charAt(j);
+                    if (inStr) { if (esc) esc = false; else if (d === '\\') esc = true; else if (d === '"') inStr = false; continue; }
+                    if (d === '"') inStr = true;
+                    else if (d === '{' || d === '[') tiefe++;
+                    else if (d === '}' || d === ']') { tiefe--; if (tiefe === 0) { kandidaten.push(s.slice(i, j + 1)); break; } }
+                }
+            }
+            kandidaten.sort(function(a, b) { return b.length - a.length; });
+            for (var k = 0; k < kandidaten.length; k++) {
+                try { var o = JSON.parse(kandidaten[k]); if (o && typeof o === 'object') return o; } catch (e) {}
+            }
+            // Letzter Versuch: alte Methode (erstes { bis letztes })
             var a = s.indexOf('{'), b = s.lastIndexOf('}');
             if (a < 0 || b < 0) return null;
-            try { return JSON.parse(s.slice(a, b + 1)); } catch (e) { return null; }
+            try { return JSON.parse(s.slice(a, b + 1)); } catch (e2) { return null; }
         }
 
         /* ---- KI-Textprüfung ---- */
@@ -4421,14 +4441,17 @@
             var frage = 'Mundartwort: ' + begriff;
             if (satzDa) frage += '\n\nDas Wort stammt aus einem geprüften Text. Verwende als beispielsatz DIESEN Satz '
                 + '(behutsames Kürzen auf den Kern ist erlaubt, nichts Neues erfinden):\n«' + satzDa + '»';
-            kiFrage(sys, frage, 1500, true).then(function(a) {
+            kiFrage(sys, frage, 1500, false).then(function(a) {
                 var o = kiJson(a);
-                if (!o) { showToast('Antwort nicht lesbar', 'error'); return; }
+                if (o && o.felder && typeof o.felder === 'object') o = Object.assign({}, o, o.felder);
+                if (!o) { showToast('Antwort nicht lesbar – im Gespräch unten steht, was die KI geschickt hat', 'error'); admChatMerken('assistant', a || '(keine Antwort)'); admChatRender(); return; }
+                var n = 0;
                 ['begriff','reim','wortart','synonyme','bedeutung','beispielsatz','bemerkung','kategorie','nebenform','nebenform_reim'].forEach(function(f) {
                     var el = document.getElementById((zielId || 'adm_') + f);
-                    if (el && o[f] != null && String(o[f]).trim() !== '') el.value = o[f];
+                    if (el && o[f] != null && String(o[f]).trim() !== '') { el.value = String(o[f]); n++; }
                 });
-                showToast('✓ Felder ausgefüllt – bitte prüfen', 'success');
+                if (!n) { showToast('Die KI hat keine Felder geliefert', 'error'); admChatMerken('assistant', a || '(keine Antwort)'); admChatRender(); return; }
+                showToast('✓ ' + n + ' Felder ausgefüllt – bitte prüfen', 'success');
                 admChatMerken('assistant', 'Felder ausgefüllt für «' + begriff + '».');
             }).catch(function(e) { showToast(e.message, 'error'); });
         }
@@ -4510,7 +4533,8 @@
               + '{"antwort":"kurze Antwort an den Redaktor, ein bis drei Sätze, Fliesstext","felder":{}}\n'
               + 'Unter «felder» stehen NUR die Felder, die du wirklich änderst, mit dem vollständigen neuen Inhalt. '
               + 'Mögliche Schlüssel: ' + ADM_FELDER.join(', ') + '. '
-              + 'Ändere nichts, wonach nicht gefragt wurde. Wenn du nur eine Auskunft gibst, lass «felder» leer.\n\n'
+              + 'Ändere nichts, wonach nicht gefragt wurde. Wenn du nur eine Auskunft gibst, lass «felder» leer. '
+              + 'Sag NIE, dass du Felder ausfüllst oder änderst, ohne sie im selben Moment unter «felder» zu liefern – Ankündigungen ohne Inhalt sind wertlos.\n\n'
               + KI_SPRACHREGEL
               + 'FELDREGELN:\n'
               + '- reim: ab dem betonten Vokal bis Wortende, ohne die Anlautkonsonanten dieser Silbe (Cherze→erze, bringe→inge).\n'
@@ -4531,7 +4555,7 @@
                 content: 'AKTUELLER STAND DES EINTRAGS:\n' + standText + '\n\n---\nANWEISUNG DES REDAKTORS:\n' + frage
             };
 
-            kiFrageVerlauf(sys, msgs, 1600, true).then(function(a) {
+            kiFrageVerlauf(sys, msgs, 1600, false).then(function(a) {
                 var o = kiJson(a);
                 state.admChatLaeuft = false;
                 if (!o) {
@@ -4541,6 +4565,8 @@
                 }
                 var geaendert = [];
                 var f = o.felder || {};
+                // Manche Antworten legen die Felder direkt auf die oberste Ebene
+                ADM_FELDER.forEach(function(n) { if (f[n] == null && o[n] != null && typeof o[n] !== 'object') f[n] = o[n]; });
                 ADM_FELDER.forEach(function(n) {
                     if (f[n] == null) return;
                     var neu = String(f[n]);
