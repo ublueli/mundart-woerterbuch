@@ -1410,18 +1410,74 @@
 
         // ACHTUNG: Seit der neuen Hausnorm sind und, mit, nur, immer, sich, sind, wird, für, nach, zum, vom,
         // dass, wenn, aber, oder, sehr, über, sondern, während AUCH gültige Mundartformen. Sie taugen darum
-        // nicht mehr als Kennzeichen fürs Deutsche und sind hier entfernt.
+        // nicht als Kennzeichen fürs Deutsche und fehlen hier bewusst.
+        //
+        // Sprach-Erkennung Satz für Satz: Jedes Wort bekommt Punkte fürs Hochdeutsche (hd) oder für die
+        // Mundart (ma). Regieanweisungen in Theaterstücken sind hochdeutsch, die Repliken Mundart – die
+        // Prüfung soll nur die Mundart anschauen. Ein Satz gilt als hochdeutsch, wenn er mindestens zwei
+        // Punkte fürs Deutsche hat und die Mundart-Punkte klar überwiegt.
         var REGIE_DEUTSCH = ('der,die,das,den,dem,des,ein,eine,einen,einem,einer,eines,ist,war,waren,nicht,'
-          + 'werden,wurde,hat,haben,hatte,hätte,seine,seinen,seinem,ihre,ihren,ihrem,dann,noch,schon,wieder,'
-          + 'auch,aus,bei,zur,beim,durch,gegen,ohne,zwischen,weil,damit,'
-          + 'geht,kommt,steht,sieht,schaut,nimmt,legt,setzt,bleibt,dreht,lässt,weiss,ihn,ihm,ihnen,'
-          + 'übergibt,öffnet,schliesst,verlässt,betritt,erscheint,ergreift,entfernt,blickt,wendet,deutet,'
-          + 'erhebt,reicht,hebt,wirft,folgt,klopft,klingelt,eilt,zögert,wartet,winkt,nickt,lächelt,'
-          + 'von,ins,oben,unten,etwas,jemand,nichts,hinaus,herein,hinein,heraus,hinter,vorne,hinten,'
-          + 'plötzlich,langsam,zurück,weiter,wieder,danach,schliesslich,zwei,drei,draussen,drinnen,einige,mehrere').split(',');
-        var REGIE_MUNDART = ('isch,nid,ned,gsi,gsii,het,hend,händ,hei,hät,chunt,chund,chont,cho,chan,cha,chasch,öppis,öpper,'
-          + 'nüt,nüme,gseit,wott,wei,gaht,goht,got,gmacht,gha,sit,scho,au,dä,üs,öich,ha,hesch,bi,bisch,wo,do,uf,vo,'
-          + 'gsteh,gseh,gsehsch,me,mir,är,si,es,de,zwöi,wenns,hets,hends,wil,hüt,fascht,huus,wisoo,sowisoo,nächscht,gliich,ziit').split(',');
+          + 'werden,wurde,wurden,hat,haben,hatte,hätte,sein,seine,seinen,seinem,seiner,ihre,ihren,ihrem,ihrer,'
+          + 'dann,noch,schon,wieder,auch,aus,bei,zur,beim,durch,gegen,ohne,zwischen,weil,damit,'
+          + 'sie,wir,ihn,ihm,ihnen,euch,uns,mich,dich,'
+          + 'kein,keine,keinen,keinem,keiner,jeder,jede,jedes,dieser,diese,dieses,diesen,'
+          + 'geht,kommt,steht,sitzt,liegt,sieht,schaut,nimmt,legt,setzt,stellt,bleibt,dreht,lässt,sagt,'
+          + 'übergibt,öffnet,schliesst,verlässt,betritt,erscheint,ergreift,entfernt,blickt,wendet,deutet,zeigt,'
+          + 'erhebt,reicht,hebt,wirft,folgt,klopft,klingelt,eilt,zögert,wartet,winkt,nickt,lächelt,lacht,schweigt,'
+          + 'von,ins,oben,unten,etwas,jemand,nichts,hinaus,herein,hinein,heraus,hinüber,herüber,hinter,vorne,hinten,'
+          + 'plötzlich,langsam,schnell,leise,laut,zurück,weiter,danach,schliesslich,zwei,drei,vier,fünf,'
+          + 'draussen,drinnen,einige,mehrere,einander,allein,wieder,jetzt,heute,nie,'
+          + 'stille,pause,schweigen,dunkel,licht,auftritt,abgang,auf,zu,haus,zeit,nein,'
+          + 'spricht,tritt,ruft,fragt,antwortet,schreit,flüstert,singt,weint,läuft,rennt,springt,fällt,hält,trägt,'
+          + 'bringt,holt,gibt,zieht,schiebt,stösst,packt,schlägt,greift,küsst,umarmt,starrt,horcht,lauscht,'
+          + 'ans,vorn,weit,weg,rechts,links,mitte,bühne,fenster,türe,tür,boden,wand,ecke,seite,'
+          + 'nachdem,bevor,sobald').split(',');
+        // Deutsch nur, wenn kein Mundart-Kennzeichen daneben steht (Gewicht 1). «ist», «nicht», «ß» wiegen doppelt.
+        var REGIE_DEUTSCH_STARK = ('ist,nicht,sind,haben,wurde,ihnen,einander,hinüber,plötzlich,schliesslich').split(',');
+        var REGIE_MUNDART = ('isch,nid,ned,nöd,nöt,gsi,gsii,het,hend,händ,hei,hät,chunt,chund,chont,cho,chan,cha,chasch,chönd,'
+          + 'chöi,chömed,chöme,öppis,öpper,öpe,nüt,nüme,gseit,wott,wei,wettsch,gaht,goht,got,gange,gmacht,gha,scho,au,dä,'
+          + 'üs,öis,öich,öier,ha,hesch,bi,bisch,do,det,dert,uf,vo,gseh,gsehsch,me,mer,är,si,de,em,en,zwöi,drüü,'
+          + 'wenns,hets,hends,wil,hüt,fascht,huus,wisoo,sowisoo,nächscht,gliich,ziit,gäll,gäu,äbe,äuä,jo,nei,'
+          + 'mues,muesch,müend,müesse,söll,sött,söu,dörf,dörfe,wüsse,weisch,wüssti,luege,lueg,lueget,gits,git,'
+          + 'obe,une,dobe,dune,ussen,inne,use,ine,ume,dure,füre,hindere,dahinde,dahi,dört,dote,'
+          + 'chli,chline,chlii,grossi,wäg,wäge,dänn,jetz,hützutag,geschter,morn,'
+          + 'mini,mine,mis,dini,dine,dis,sini,sine,sis,ihri,öisi,öise,'
+          + 'nöi,nöis,nöie,fröid,lüt,lütli,chind,chinde,büebli,meitli,'
+          + 'gsäge,gsäät,gseit,gschafft,gwüsst,gwüss,gloube,glaub,gchouft,gkauft,gläse,gschribe,gschriebe,'
+          + 'säge,sägt,sägsch,säget,red,redt,redsch,mache,macht,machsch,mached,gö,gönd,göt,gang,gasch,'
+          + 'wärs,wärsch,worum,werum,wiso,wän,wi').split(',');
+
+        // Punkte für einen Satz / eine Zeile: {hd, ma, n} (n = Anzahl Wörter)
+        function regelSpracheZaehlen(text) {
+            var woerter = (String(text).toLowerCase().match(/[a-zäöüß]+/g) || []);
+            var hd = 0, ma = 0;
+            woerter.forEach(function(w) {
+                if (REGIE_MUNDART.indexOf(w) >= 0) { ma += 2; return; }
+                // Mundart-Merkmale in der Schreibung
+                if (/^g[bdfgklmnprstvwz]/.test(w) && w.length > 3) { ma += 2; return; }   // gsi, gmacht, gschafft, gseh
+                if (/ii|uu|üü|öi|äu/.test(w) && !/ß/.test(w)) { ma += 1; }                     // Ziit, Huus, Lüüt, nöi
+                if (/^ch[aeiouäöü]/.test(w) && w.length > 2) { ma += 1; }                       // Chind, chunt, chli
+                if (/(ed|id)$/.test(w) && w.length > 4 && /^(mach|säg|chöm|gö|wüss|lueg|red|hei|tue|sind)/.test(w)) { ma += 2; } // Pluralverben -ed
+                if (REGIE_DEUTSCH.indexOf(w) >= 0) { hd += REGIE_DEUTSCH_STARK.indexOf(w) >= 0 ? 2 : 1; return; }
+                if (/ß/.test(w)) { hd += 2; return; }
+                // Hochdeutsche Endung -en bei Verben und Substantiven (Mundart: -e): gehen, kommen, Wagen, Boden
+                if (/[a-zäöü]en$/.test(w) && w.length > 4 && !/^(wenn|denn|dänn|sonnen|blüemen)/.test(w)) { hd += 1; }
+            });
+            return { hd: hd, ma: ma, n: woerter.length };
+        }
+
+        // Ein Satz gilt als hochdeutsch, wenn das Deutsche klar überwiegt.
+        function regelIstHochdeutsch(satz) {
+            var z = regelSpracheZaehlen(satz);
+            if (z.n === 0) return false;
+            if (z.n === 1) {
+                // Einwortsätze: nur die typischen Regie-Wörter («Stille.», «Pause.», «Dunkel.»)
+                var w = (String(satz).toLowerCase().match(/[a-zäöüß]+/g) || [''])[0];
+                return ['stille','pause','schweigen','dunkel','licht','abgang','auftritt','ende','vorhang','musik'].indexOf(w) >= 0;
+            }
+            if (z.ma === 0) return z.hd >= 2 || (z.n <= 5 && z.hd >= 1);
+            return z.hd >= 2 && z.hd >= z.ma + 2;
+        }
 
         function regelIstRegie(zeile) {
             var z = zeile.trim();
@@ -1431,13 +1487,13 @@
             if (/^\d+\.[\d.]*\s*$/.test(z)) return true;
             if (/^[A-ZÄÖÜ][A-ZÄÖÜa-zäöü\s.]{0,24}:/.test(z)) return false;   // Sprecherzeile -> prüfen
             var woerter = (z.toLowerCase().match(/[a-zäöüß]+/g) || []);
-            if (woerter.length < 3) return false;
+            if (woerter.length < 2) return false;
+            // Absatz mit mehreren Sätzen: hochdeutsch, wenn die Mehrheit der Sätze hochdeutsch ist
+            var saetze = z.split(/(?<=[.!?…])\s+/).filter(function(x) { return /[a-zäöüß]/i.test(x); });
+            if (saetze.length <= 1) return regelIstHochdeutsch(z);
             var d = 0, m = 0;
-            woerter.forEach(function(w) {
-                if (REGIE_DEUTSCH.indexOf(w) >= 0) d++;
-                if (REGIE_MUNDART.indexOf(w) >= 0) m++;
-            });
-            return d >= 2 && d > m;
+            saetze.forEach(function(sz) { if (regelIstHochdeutsch(sz)) d++; else m++; });
+            return d > m;
         }
 
         /* ═══════════════════════════════════════════════════════════
@@ -1791,8 +1847,10 @@
                     var text = stkRedeText(a);
                     // Hochdeutsche Sätze mitten in einer Mundartreplik übergehen
                     if (stk.hdUeberspringen) {
+                        // Satz für Satz: hochdeutsche Sätze (Regieanweisungen im Fliesstext) ausblenden,
+                        // damit nur die Mundart geprüft und aufgelistet wird
                         stkSaetze(text).forEach(function(sz) {
-                            if (sz.length > 25 && regelIstRegie(sz)) {
+                            if (regelIstHochdeutsch(sz)) {
                                 text = text.replace(sz, ' '.repeat(sz.length)); uebergangen++;
                             }
                         });
