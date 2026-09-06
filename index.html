@@ -1824,7 +1824,7 @@
                 if (!kopfWeg && r.fett && t.indexOf(':') >= 0) { kopfWeg = true; t = t.slice(t.indexOf(':') + 1); }
                 raus += t;
             });
-            if (!kopfWeg && a.sprecher) {
+            if (!kopfWeg && a.sprecher && !a._block) {   // Kopplungs-Absätze tragen den Sprecher separat
                 var i = raus.indexOf(':');
                 if (i >= 0 && i < a.sprecher.length + 3) raus = raus.slice(i + 1);
             }
@@ -1875,10 +1875,10 @@
                             }
                         });
                     }
-                    var teile = text.split(/([A-Za-zÄÖÜäöüß'’-]+)/);
+                    var teile = text.split(/([A-Za-zÄÖÜäöüßéèêàâçô'’-]+)/);
                     var pos = 0;
                     teile.forEach(function(t) {
-                        if (/^[A-Za-zÄÖÜäöüß'’-]+$/.test(t) && t.length > 1) {
+                        if (/^[A-Za-zÄÖÜäöüßéèêàâçô'’-]+$/.test(t) && t.length > 1) {
                             var fs = regelPruefeWort(t);
                             fs.forEach(function(f) {
                                 funde.push({ abs: a.nr, wort: t, art: f.art, regel: f.regel,
@@ -2164,6 +2164,136 @@
             showToast('«' + name + '» gespeichert', 'success');
         }
 
+        /* ═══════════ KOPPLUNG MIT DRAMERA / REBU ═══════════
+           Die Schreib-Apps schicken einen Abschnitt als Fenster-Nachricht (postMessage) mit
+           Formatstruktur (fmt-figurenname, fmt-dialog, fmt-regie …). Hier wird er geprüft und
+           mit derselben Struktur zurückgeschickt. Erlaubte Absender: die eigenen Apps. */
+        var KOPPLUNG_ORIGINS = ['https://ublueli.github.io', 'http://localhost', 'http://127.0.0.1', 'null'];
+        var kopplung = { quelle: null, origin: null, auftrag: null, wartend: null };
+
+        function kopplungOriginOk(o) {
+            return KOPPLUNG_ORIGINS.some(function(x) { return o === x || (o && o.indexOf(x + ':') === 0); });
+        }
+
+        window.addEventListener('message', function(ev) {
+            if (!ev.data || typeof ev.data !== 'object' || ev.data.typ !== 'nina-pruefung') return;
+            if (!kopplungOriginOk(ev.origin)) { console.warn('Kopplung: Absender abgelehnt', ev.origin); return; }
+            kopplung.quelle = ev.source; kopplung.origin = ev.origin === 'null' ? '*' : ev.origin;
+            if (!state.isAdmin) {
+                kopplung.wartend = ev.data;
+                showToast('Auftrag aus ' + (ev.data.quelle === 'rebu' ? 'Rebu' : 'Dramera') + ' – bitte zuerst anmelden', 'warning');
+                if (state.currentView !== 'login' && state.currentView !== 'admin') changeView('admin');
+                return;
+            }
+            kopplungAnnehmen(ev.data);
+        });
+
+        // Beim Start dem öffnenden Fenster sagen, dass wir da sind
+        function kopplungBereitMelden() {
+            if (window.opener && !window.opener.closed) {
+                try { window.opener.postMessage({ typ: 'nina-bereit' }, '*'); } catch (e) {}
+            }
+        }
+
+        function kopplungAnnehmen(d) {
+            kopplung.auftrag = d; kopplung.wartend = null;
+            stk.abs = stkStrukturLesen(d.html, d.sprecher || '');
+            stk.format = 'kopplung';
+            stk.name = (d.quelle === 'rebu' ? 'Rebu' : 'Dramera') + ': ' + (d.szeneTitel || d.projekt || 'Abschnitt');
+            stk.docxTeile = null; stk.docxXml = '';
+            stk.geprueft = false; stk.funde = []; stk.gruppen = []; stk.neueWoerter = []; stk.uebernommen = 0;
+            stk.beschlossen = []; stk.pos = 0; stk._satzCache = null; stk.fae = null; stk.bunt = null; stk.frage = null;
+            stk.ansicht = 'satz';
+            state.currentView = 'admin'; state.adminTab = 'stueck';
+            render();
+            showToast('Abschnitt aus ' + (d.quelle === 'rebu' ? 'Rebu' : 'Dramera') + ' geladen – wird geprüft…', 'success');
+            setTimeout(stkPruefen, 100);
+        }
+
+        // Format-HTML (fmt-…-Blöcke) in Absätze mit Runs lesen; jeder Absatz merkt sich seinen Block zum Zurückbauen
+        function stkStrukturLesen(html, sprecherVorher) {
+            var doc = new DOMParser().parseFromString('<div id="w">' + (html || '') + '</div>', 'text/html');
+            var bl = Array.from(doc.getElementById('w').children);
+            var abs = [], sprecher = sprecherVorher || '';
+            bl.forEach(function(el, i) {
+                var cls = (el.className || '').split(/\s+/).filter(function(c) { return c.indexOf('fmt-') === 0 || c.indexOf('format-') === 0; })[0] || '';
+                var art = cls.replace(/^(fmt|format)-/, '');
+                var runs = [], figur = '';
+                var textOf = function(node) { return (node.textContent || '').replace(/ /g, ' '); };
+                // Inline-Formate als Runs; Sonderspans (gestrichen/ergänzt, Cue-Marken) bleiben roh und unangetastet
+                var walk = function(node, fett, kursiv) {
+                    Array.from(node.childNodes).forEach(function(n) {
+                        if (n.nodeType === 3) { if (n.textContent) runs.push({ text: n.textContent.replace(/ /g, ' '), fett: fett, kursiv: kursiv }); return; }
+                        if (n.nodeType !== 1) return;
+                        var tg = n.tagName.toLowerCase(), kl = n.className || '';
+                        if (tg === 'br') { runs.push({ text: '\n' }); return; }
+                        if (/format-gestrichen|format-ergaenzung|cue-inline-marker|cue-marker/.test(kl)) { runs.push({ text: textOf(n), kursiv: true, raw: n.outerHTML }); return; }
+                        walk(n, fett || tg === 'strong' || tg === 'b', kursiv || tg === 'em' || tg === 'i' || /inline-regie|inlineRegie|regie-inline/.test(kl));
+                    });
+                };
+                var figurKl = '', textKl = '';
+                if (art === 'dialog' && el.querySelector('.figur, .figur-name')) {
+                    // Block-Stil (Rebu / altes Dramera): Figur + Text in einem Block
+                    var fs = el.querySelector('.figur, .figur-name'), ts = el.querySelector('.text, .dialog-text');
+                    figur = textOf(fs).trim(); figurKl = fs.className; textKl = ts ? ts.className : 'text';
+                    runs.push({ text: figur.replace(/:?$/, ':') + ' ', fett: true });
+                    if (ts) walk(ts, false, false);
+                } else {
+                    walk(el, false, false);
+                }
+                if (!runs.length) runs.push({ text: '' });
+                var text = runs.map(function(r) { return r.text; }).join('');
+                var a = { nr: i, text: text, runs: runs, bild: 0, sprecher: '', pruefen: false, typ: 'regie', _block: { tag: el.tagName.toLowerCase(), klasse: el.className || '', art: art, figur: figur, figurKl: figurKl, textKl: textKl } };
+                if (art === 'figurenname') { sprecher = text.replace(/:\s*$/, '').trim(); a.typ = 'figurenname'; a.sprecher = sprecher; }
+                else if (art === 'dialog') { a.typ = 'replik'; a.sprecher = figur ? figur.replace(/:$/, '') : sprecher; a.pruefen = true; }
+                else if (art === 'regie' || art === 'regieanweisung' || art === 'notiz' || art === 'musik' || art === 'sound') { a.typ = 'regie'; }
+                else if (art === 'szenen-titel' || art === 'szene-titel' || art === 'akt-titel' || art === 'pause') { a.typ = 'bild'; }
+                else { a.typ = 'replik-frei'; a.pruefen = !!text.trim(); }
+                if (!text.trim()) a.typ = 'leer';
+                abs.push(a);
+            });
+            return abs;
+        }
+
+        // Absätze wieder in Format-HTML zurückbauen (gleiche Klassen, Runs als strong/em)
+        function stkStrukturSchreiben() {
+            var esc = function(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+            return stk.abs.map(function(a) {
+                var b = a._block || { tag: 'p', klasse: 'fmt-standard', art: 'standard' };
+                var runsHtml = function(rs) {
+                    return rs.map(function(r) {
+                        if (r.raw) return r.raw;                       // Sonderspan unverändert zurück
+                        if (r.text === '\n') return '<br>';
+                        var t = esc(r.text);
+                        if (r.kursiv) t = '<em>' + t + '</em>';
+                        if (r.fett) t = '<strong>' + t + '</strong>';
+                        return t;
+                    }).join('');
+                };
+                var inner = '';
+                if (b.art === 'dialog' && b.figur) {
+                    inner = '<span class="' + esc(b.figurKl || 'figur') + '">' + esc(b.figur.replace(/:?$/, ':')) + '</span>'
+                          + '<span class="' + esc(b.textKl || 'text') + '">' + runsHtml(a.runs.slice(1)) + '</span>';
+                } else {
+                    inner = runsHtml(a.runs);
+                    if (!inner) inner = '<br>';
+                }
+                return '<' + b.tag + (b.klasse ? ' class="' + esc(b.klasse) + '"' : '') + '>' + inner + '</' + b.tag + '>';
+            }).join('');
+        }
+
+        function kopplungZurueck() {
+            var d = kopplung.auftrag;
+            if (!d) { showToast('Kein Auftrag aus einer Schreib-App offen', 'warning'); return; }
+            var neu = stkStrukturSchreiben();
+            var antwort = { typ: 'nina-pruefung-ergebnis', v: 1, szeneId: d.szeneId, von: d.von, bis: d.bis, htmlAlt: d.html, htmlNeu: neu, quelle: d.quelle };
+            var ziel = kopplung.quelle && !kopplung.quelle.closed ? kopplung.quelle : (window.opener && !window.opener.closed ? window.opener : null);
+            if (!ziel) { showToast('Das Fenster von ' + (d.quelle === 'rebu' ? 'Rebu' : 'Dramera') + ' ist nicht mehr da – als Datei speichern', 'error'); return; }
+            try { ziel.postMessage(antwort, kopplung.origin || '*'); } catch (e) { showToast('Senden fehlgeschlagen: ' + e.message, 'error'); return; }
+            showToast('✓ Zurück an ' + (d.quelle === 'rebu' ? 'Rebu' : 'Dramera') + ' geschickt', 'success');
+            try { ziel.focus(); } catch (e) {}
+        }
+
         /* ---------- Ansicht ---------- */
 
         function stkArtKlasse(art) {
@@ -2270,6 +2400,10 @@
             }
 
             h += '<div class="wz-row">';
+            if (stk.format === 'kopplung' && kopplung.auftrag) {
+                h += '<button class="btn" onclick="kopplungZurueck()">↩ zurück an ' + (kopplung.auftrag.quelle === 'rebu' ? 'Rebu' : 'Dramera') + '</button>'
+                   + '<span class="wz-muted">setzt den geprüften Abschnitt dort an derselben Stelle ein, Formatierung bleibt.</span>';
+            }
             if (stk.format === 'docx') h += '<button class="btn" onclick="stkSpeichern(\'docx\')">⬇️ als .docx</button>';
             h += '<button class="wz-mini grau" onclick="stkSpeichern(\'html\')">.html</button>';
             h += '<button class="wz-mini grau" onclick="stkSpeichern(\'md\')">.md</button>';
@@ -6801,6 +6935,7 @@
                     authSpeichern(r.body);
                     changeView('admin');
                     showToast('Angemeldet als ' + email, 'success');
+                    if (kopplung.wartend) setTimeout(function() { kopplungAnnehmen(kopplung.wartend); }, 200);
                 } else {
                     showToast('Anmeldung fehlgeschlagen', 'error');
                 }
@@ -6912,7 +7047,7 @@
             if (document.visibilityState === 'hidden' && typeof uebFlushAlle === 'function') uebFlushAlle();
         });
 
-        function init() { loadTheme(); initNav(); authWiederherstellen(); loadData(); }
+        function init() { loadTheme(); initNav(); authWiederherstellen(); loadData(); kopplungBereitMelden(); }
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
         else init();
     </script>
