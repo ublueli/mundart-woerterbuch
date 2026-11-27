@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Schweizer Mundart-Wörterbuch - Vollversion v2.6</title>
+    <title>Schweizer Mundart-Wörterbuch - Vollversion v2.8</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%97%A3%3C/text%3E%3C/svg%3E">
     <style>
         :root {
@@ -237,6 +237,7 @@
         .ki-dot.on { background: #10b981; }
         .ki-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         @media (max-width: 700px) { .ki-grid { grid-template-columns: 1fr; } }
+            input[type=search].input { -webkit-appearance: none; appearance: none; }
     </style>
 </head>
 <body>
@@ -249,7 +250,7 @@
             </div>
         </div>
         <p style="text-align: center; color: var(--text-muted); padding: 0 20px 12px; border-bottom: 1px solid var(--border-color); font-size: 14px;">
-            Dialekte aus Luzern, Aargau, Solothurn und Bern - v2.6
+            Dialekte aus Luzern, Aargau, Solothurn und Bern - v2.8
         </p>
         <div class="nav" id="mainNav"></div>
     </div>
@@ -261,7 +262,7 @@
             SUPABASE_URL: 'https://owigtnvkqrhclqhfppxf.supabase.co',
             SUPABASE_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im93aWd0bnZrcXJoY2xxaGZwcHhmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA2MjQyOTIsImV4cCI6MjA3NjIwMDI5Mn0.gN0tNzN73oa9Fr-zoFgLGlkat4SypGV5B3bzdZjYFyo',
             ITEMS_PER_PAGE: 50,
-            DEBOUNCE_DELAY: 400
+            DEBOUNCE_DELAY: 1200
         };
         
         var state = {
@@ -302,6 +303,7 @@
             wkVorschlag: null,
             chatVerlauf: [],
             uebAutoSatz: localStorage.getItem('mw-autosatz') !== '0',
+            uebModus: localStorage.getItem('mw-uebmodus') === 'satz' ? 'satz' : 'absatz',
             chatLaeuft: false,
             wkBereich: null,
             ki: {
@@ -903,7 +905,7 @@
         function renderThesaurus() {
             var searchTerm = state.filter.thesaurus || '';
             var html = '<div class="search-box">';
-            html += '<input type="text" id="search-thesaurus" class="input" placeholder="Mundartbegriff eingeben..." value="' + searchTerm + '">';
+            html += '<input type="search" id="search-thesaurus" class="input" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Mundartbegriff eingeben..." value="' + searchTerm + '">';
             html += '<div class="search-hint">💡 Verwandte Mundartwörter über gemeinsame Bedeutung</div></div>';
             if (thesaurusLoading) {
                 html += '<div class="loading"><div class="spinner"></div></div>';
@@ -960,8 +962,8 @@
             
             // Suchbox mit Dropdowns
             html += '<div class="search-box"><div class="search-grid">';
-            html += '<input type="text" id="search-mundart" class="input" placeholder="Mundartbegriff..." value="' + (state.filter.mundart || '') + '">';
-            html += '<input type="text" id="search-deutsch" class="input" placeholder="Deutsche Entsprechung..." value="' + (state.filter.deutsch || '') + '">';
+            html += '<input type="search" id="search-mundart" class="input" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Mundartbegriff..." value="' + (state.filter.mundart || '') + '">';
+            html += '<input type="search" id="search-deutsch" class="input" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Deutsche Entsprechung..." value="' + (state.filter.deutsch || '') + '">';
             
             // Wortart Dropdown
             html += '<select id="search-wortart" class="input" onchange="filterByWortart()"><option value="alle">Alle Wortarten (' + state.wortarten.length + ')</option>';
@@ -1015,8 +1017,8 @@
         function renderReimlexikon() {
             var searchTerm = state.filter.reim || '';
             var html = '<div class="search-box">';
-            html += '<input type="text" id="search-reim" class="input" placeholder="Mundartbegriff eingeben..." value="' + searchTerm + '">';
-            html += '<div class="search-hint">💡 Drücke Enter oder warte kurz</div></div>';
+            html += '<input type="search" id="search-reim" class="input" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Mundartbegriff eingeben..." value="' + searchTerm + '">';
+            html += '<div class="search-hint">💡 Drücke Enter (iPad: «Suchen»)</div></div>';
             if (reimLoading) {
                 html += '<div class="loading"><div class="spinner"></div></div>';
             } else if (searchTerm.trim()) {
@@ -5307,7 +5309,7 @@
 
         function uebAbsatzDaten(a) {
             return { orig: a.orig || '', arbeit: a.arbeit || '', arbeit_saetze: a.arbeitSaetze || null, satz_erkl: a.satzErkl || null,
-                     kommentar: a.kommentar || '', eigene: a.eigene || '', status: a.status || 'offen',
+                     kommentar: a.kommentar || '', eigene: a.eigene || '', eigene_saetze: a.eigeneSaetze || null, status: a.status || 'offen',
                      chat: a.chat || [], bearbeitet_von: 'app' };
         }
 
@@ -5400,7 +5402,7 @@
                     if (!k) return;
                     k.absaetze.push({ _id: r.id, _rev: r.revision, orig: r.orig || '', arbeit: r.arbeit || '',
                         arbeitSaetze: r.arbeit_saetze || null, satzErkl: r.satz_erkl || null, kommentar: r.kommentar || '',
-                        eigene: r.eigene || '', status: r.status || 'offen', chat: r.chat || [] });
+                        eigene: r.eigene || '', eigeneSaetze: r.eigene_saetze || null, status: r.status || 'offen', chat: r.chat || [] });
                 });
                 state.uebProjekt = { _id: p.id, format: 'mundart-uebersetzung', version: 1,
                     titel: p.titel, quellsprache: p.quellsprache, zielsprache: p.zielsprache,
@@ -5437,7 +5439,7 @@
                     (k.absaetze || []).forEach(function(a, j) {
                         alle.push({ kapitel_id: proPos[i + 1], projekt_id: projId, position: j + 1,
                             orig: a.orig || '', arbeit: a.arbeit || '', arbeit_saetze: a.arbeitSaetze || null, satz_erkl: a.satzErkl || null,
-                            kommentar: a.kommentar || '', eigene: a.eigene || '',
+                            kommentar: a.kommentar || '', eigene: a.eigene || '', eigene_saetze: a.eigeneSaetze || null,
                             status: a.status || 'offen', chat: a.chat || [] });
                     });
                 });
@@ -5476,6 +5478,7 @@
                             var o = { orig: a.orig || '', arbeit: a.arbeit || '', kommentar: a.kommentar || '',
                                       eigene: a.eigene || '', status: a.status || 'offen', chat: a.chat || [] };
                             if (a.arbeitSaetze) o.arbeitSaetze = a.arbeitSaetze;
+                            if (a.eigeneSaetze) o.eigeneSaetze = a.eigeneSaetze;
                             return o;
                         }) };
                 }) };
@@ -5552,7 +5555,7 @@
             uebMerken();
         }
 
-        function uebGehe(kap, abs) {
+        function uebGehe(kap, abs, satz) {
             var p = uebP();
             if (!p) return;
             uebFlushAlle();   // Offenes speichern, bevor der Absatz wechselt
@@ -5563,8 +5566,100 @@
             // Beim ersten noch nicht übersetzten Satz beginnen
             state.uebSatzN = 0; state.uebSatzLaeuft = null;
             var na = p.kapitel[kap].absaetze[abs];
-            if (na && na.arbeitSaetze) { for (var i = 0; i < na.arbeitSaetze.length; i++) if (!(na.arbeitSaetze[i] || '').trim()) { state.uebSatzN = i; break; } }
+            if (satz === 'ende' && na) state.uebSatzN = Math.max(0, uebSaetze(na.orig).length - 1);
+            else if (typeof satz === 'number') state.uebSatzN = satz;
+            else if (na && state.uebModus === 'satz') {
+                // Satz-Modus: beim ersten Satz ohne eigene Fassung beginnen
+                var nn = uebSaetze(na.orig).length;
+                uebEigeneAngleichen(na, nn);
+                state.uebSatzN = 0;
+                for (var e = 0; e < nn; e++) if (!(na.eigeneSaetze[e] || '').trim()) { state.uebSatzN = e; break; }
+            }
+            else if (na && na.arbeitSaetze) { for (var i = 0; i < na.arbeitSaetze.length; i++) if (!(na.arbeitSaetze[i] || '').trim()) { state.uebSatzN = i; break; } }
             render();
+        }
+
+        /* ---- Arbeitsweise: Absatz oder Satz für Satz ---- */
+
+        function uebModusSetzen(m) {
+            state.uebModus = m === 'satz' ? 'satz' : 'absatz';
+            try { localStorage.setItem('mw-uebmodus', state.uebModus); } catch (e) {}
+            var a = uebAbsObj();
+            if (a && state.uebModus === 'satz') {
+                var n = uebSaetze(a.orig).length;
+                uebEigeneAngleichen(a, n);
+                state.uebSatzN = 0;
+                for (var i = 0; i < n; i++) if (!(a.eigeneSaetze[i] || '').trim()) { state.uebSatzN = i; break; }
+            }
+            render();
+        }
+
+        function uebEigeneVerbinden(arr) {
+            return (arr || []).map(function(x) { return (x || '').trim(); }).filter(function(x) { return x; }).join(' ');
+        }
+
+        // Deine Fassung auf die Sätze des Originals verteilen. Massgebend ist immer der Absatztext (a.eigene):
+        // Passt die gespeicherte Satzeinteilung nicht mehr dazu (z. B. im Absatz-Modus geändert,
+        // aus der Prüfung zurückgeholt oder eingesetzt), wird sie neu aufgebaut. Es geht kein Text verloren:
+        // Hat deine Fassung mehr Sätze als das Original, landet der Rest im letzten Satz.
+        function uebEigeneAngleichen(a, n) {
+            var ganz = String(a.eigene || '').replace(/\s+/g, ' ').trim();
+            var passt = Array.isArray(a.eigeneSaetze)
+                && uebEigeneVerbinden(a.eigeneSaetze).replace(/\s+/g, ' ') === ganz;
+            var quelle;
+            if (passt) quelle = a.eigeneSaetze.slice();
+            else quelle = ganz ? uebSaetze(ganz).map(function(x) { return x.trim(); }) : [];
+            var neu = [];
+            for (var i = 0; i < n; i++) neu.push(quelle[i] || '');
+            if (quelle.length > n && n > 0) {
+                neu[n - 1] = uebEigeneVerbinden(quelle.slice(n - 1));
+            }
+            a.eigeneSaetze = neu;
+        }
+
+        function uebEigeneSatzFeld(el) {
+            var a = uebAbsObj();
+            if (!a) return;
+            var n = uebSaetze(a.orig).length;
+            uebEigeneAngleichen(a, n);
+            a.eigeneSaetze[state.uebSatzN || 0] = el.value;
+            a.eigene = uebEigeneVerbinden(a.eigeneSaetze);
+            var ganz = document.getElementById('ueb-eigene-ganz');
+            if (ganz) ganz.textContent = a.eigene || '—';
+            uebAuto(el);
+            uebGlossarHinweisNeu(); uebBisherNeu();
+            uebMerken();
+        }
+
+        // Ein Satz weiter oder zurück – über das Absatzende hinaus in den nächsten Absatz
+        function uebSatzSchritt(d) {
+            var p = uebP(), a = uebAbsObj();
+            if (!p || !a) return;
+            var n = uebSaetze(a.orig).length, s = (state.uebSatzN || 0) + d;
+            if (s >= 0 && s < n) { state.uebSatzN = s; render(); uebSatzFokus(); return; }
+            var k = state.uebKap || 0, ab = (state.uebAbs || 0) + (d > 0 ? 1 : -1);
+            if (ab < 0) { if (k === 0) return; k--; ab = p.kapitel[k].absaetze.length - 1; }
+            else if (ab >= p.kapitel[k].absaetze.length) {
+                if (k >= p.kapitel.length - 1) { showToast('Ende des Textes erreicht', 'success'); return; }
+                k++; ab = 0;
+            }
+            uebGehe(k, ab, d > 0 ? 0 : 'ende');
+            uebSatzFokus();
+        }
+
+        function uebSatzFokus() {
+            setTimeout(function() {
+                var el = document.getElementById('ueb-eigene-satz');
+                if (el) { el.focus(); el.selectionStart = el.selectionEnd = el.value.length; }
+            }, 30);
+        }
+
+        // Tastatur im Satzfeld: Ctrl/Cmd + Enter = nächster Satz, Ctrl/Cmd + Shift + Enter = Satz zurück
+        function uebSatzTaste(ev) {
+            if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+                ev.preventDefault();
+                uebSatzSchritt(ev.shiftKey ? -1 : 1);
+            }
         }
 
         function uebWeiter(richtung) {
@@ -5696,7 +5791,8 @@
                 state.uebSatzN = i; uebVerstehenNeu(); return;
             }
             state.uebSatzN = i;
-            uebVerstehenNeu();
+            if (state.uebModus === 'satz') { render(); uebSatzFokus(); }   // rechts das Satzfeld mitwechseln
+            else uebVerstehenNeu();
             var a = uebAbsObj();
             if (a && !(a.arbeitSaetze[i] || '').trim() && kiBereit() && state.uebAutoSatz !== false) uebSatzVerstehen(i);
         }
@@ -5763,7 +5859,13 @@
                 a.satzErkl[n] = String(o.erklaerung || '').trim();
                 a.arbeit = a.arbeitSaetze.map(function(x) { return (x || '').trim(); }).filter(function(x) { return x; }).join(' ');
                 state.uebSatzLaeuft = null;
-                uebMerken(); uebVerstehenNeu();
+                uebMerken();
+                if (state.uebModus === 'satz' && uebAbsObj() === a && (state.uebSatzN || 0) === n) {
+                    // Satz-Modus: rechts die Hochdeutsch-Zeile mitführen, ohne dein Getipptes zu stören
+                    var feld = document.getElementById('ueb-eigene-satz');
+                    var hatFokus = feld && document.activeElement === feld;
+                    render(); if (hatFokus) uebSatzFokus();
+                } else uebVerstehenNeu();
                 var el = document.getElementById('ueb-arbeit'); if (el) el.value = a.arbeit;
             }).catch(function(e) { state.uebSatzLaeuft = null; uebVerstehenNeu(); showToast(e.message, 'error'); });
         }
@@ -6086,14 +6188,15 @@
 
         // Ein Wort aus dem Fächer an der Schreibmarke in «Deine Fassung» einsetzen
         function uebEinfuegen(wort) {
-            var ta = document.getElementById('ueb-eigene');
+            var satzFeld = document.getElementById('ueb-eigene-satz');
+            var ta = satzFeld || document.getElementById('ueb-eigene');
             if (!ta) { if (navigator.clipboard) navigator.clipboard.writeText(wort); showToast('«' + wort + '» kopiert', 'success'); return; }
             var a = ta.selectionStart, b = ta.selectionEnd, v = ta.value;
             var vor = v.slice(0, a), nach = v.slice(b);
             var ins = (vor && !/\s$/.test(vor) ? ' ' : '') + wort + (nach && !/^[\s.,;:!?]/.test(nach) ? ' ' : '');
             ta.value = vor + ins + nach;
             ta.focus(); ta.selectionStart = ta.selectionEnd = (vor + ins).length;
-            uebFeld('eigene', ta.value);
+            if (satzFeld) uebEigeneSatzFeld(ta); else uebFeld('eigene', ta.value);
         }
 
         function uebWbKi() {
@@ -6551,9 +6654,13 @@
                 });
                 h += '</select>';
             }
-            h += '<button class="wz-mini grau" onclick="uebWeiter(-1)">← zurück</button>';
+            var satzModus = state.uebModus === 'satz';
+            h += '<span style="display:inline-flex;border:1px solid var(--border-color);border-radius:6px;overflow:hidden;" title="Arbeitsweise: ganzer Absatz oder Satz für Satz">'
+               + '<button class="wz-mini' + (satzModus ? ' grau' : '') + '" style="border-radius:0;margin:0;" onclick="uebModusSetzen(\'absatz\')">¶ Absatz</button>'
+               + '<button class="wz-mini' + (satzModus ? '' : ' grau') + '" style="border-radius:0;margin:0;" onclick="uebModusSetzen(\'satz\')">Satz für Satz</button></span>';
+            h += '<button class="wz-mini grau" onclick="uebWeiter(-1)">← ' + (satzModus ? 'Absatz' : 'zurück') + '</button>';
             h += '<span>Absatz <b>' + (state.uebAbs + 1) + '</b> / ' + nAbs + '</span>';
-            h += '<button class="wz-mini" onclick="uebWeiter(1)">nächster Absatz →</button>';
+            h += '<button class="wz-mini' + (satzModus ? ' grau' : '') + '" onclick="uebWeiter(1)">nächster Absatz →</button>';
             h += '<button class="wz-mini ' + (a.status === 'fertig' ? '' : 'grau') + '" onclick="uebFertig()">' + (a.status === 'fertig' ? '✓ fertig' : 'als fertig markieren') + '</button>';
             h += '<span class="wz-muted">' + fertigKap + '/' + nAbs + ' fertig in diesem Kapitel</span>';
             h += '</div></div>';
@@ -6589,9 +6696,29 @@
             h += '</div>';
 
             // 2: Eigene Fassung + Fächer + Gespräch
-            h += '<div class="wz-box"><h3>Deine Fassung <span class="wz-muted" style="font-weight:normal;">(' + escHtml(p.zielsprache) + ')</span></h3>';
-            h += '<textarea class="input ueb-ta" id="ueb-eigene" placeholder="Hier übersetzt du. Doppelklick auf ein Wort öffnet den Wörterbuch-Fächer; unten kannst du die KI befragen." '
-               + 'oninput="uebFeld(\'eigene\',this.value);uebAuto(this)" ondblclick="uebDoppelklick(this)">' + escHtml(a.eigene || '') + '</textarea>';
+            h += '<div class="wz-box"><h3>Deine Fassung <span class="wz-muted" style="font-weight:normal;">(' + escHtml(p.zielsprache)
+               + (satzModus ? ' · Satz ' + (nS + 1) + ' / ' + saetze.length : '') + ')</span></h3>';
+            if (satzModus) {
+                uebEigeneAngleichen(a, saetze.length);
+                var amEnde = state.uebAbs >= nAbs - 1 && (state.uebKap || 0) >= p.kapitel.length - 1 && nS >= saetze.length - 1;
+                var amAnfang = state.uebAbs === 0 && (state.uebKap || 0) === 0 && nS === 0;
+                h += '<div style="border-left:3px solid var(--accent-color);padding:6px 10px;margin-bottom:8px;font-size:14px;line-height:1.5;background:var(--bg-secondary);">'
+                   + escHtml(saetze[nS] || '') + '</div>';
+                if ((a.arbeitSaetze[nS] || '').trim())
+                    h += '<div class="wz-muted" style="font-size:13px;line-height:1.5;margin-bottom:8px;">' + escHtml(a.arbeitSaetze[nS]) + '</div>';
+                h += '<textarea class="input ueb-ta" id="ueb-eigene-satz" style="min-height:70px;" placeholder="Deine Übersetzung dieses Satzes. Ctrl+Enter (Mac: Cmd+Enter) = nächster Satz. Doppelklick auf ein Wort öffnet den Wörterbuch-Fächer." '
+                   + 'oninput="uebEigeneSatzFeld(this)" onkeydown="uebSatzTaste(event)" ondblclick="uebDoppelklick(this)">' + escHtml(a.eigeneSaetze[nS] || '') + '</textarea>';
+                h += '<div class="wz-row" style="margin-top:6px;align-items:center;">'
+                   + '<button class="wz-mini grau" onclick="uebSatzSchritt(-1)"' + (amAnfang ? ' disabled' : '') + '>← Satz</button>'
+                   + '<button class="wz-mini" onclick="uebSatzSchritt(1)"' + (amEnde ? ' disabled' : '') + '>'
+                   + (nS >= saetze.length - 1 ? 'nächster Absatz →' : 'nächster Satz →') + '</button>'
+                   + '<span class="wz-muted" style="font-size:12px;">' + a.eigeneSaetze.filter(function(x) { return (x || '').trim(); }).length + ' von ' + saetze.length + ' Sätzen</span></div>';
+                h += '<div class="wz-muted" style="margin-top:10px;font-size:11px;letter-spacing:.05em;text-transform:uppercase;">Ganzer Absatz bisher</div>';
+                h += '<div id="ueb-eigene-ganz" style="font-size:13px;line-height:1.55;white-space:pre-wrap;">' + escHtml(a.eigene || '—') + '</div>';
+            } else {
+                h += '<textarea class="input ueb-ta" id="ueb-eigene" placeholder="Hier übersetzt du. Doppelklick auf ein Wort öffnet den Wörterbuch-Fächer; unten kannst du die KI befragen." '
+                   + 'oninput="uebFeld(\'eigene\',this.value);uebAuto(this)" ondblclick="uebDoppelklick(this)">' + escHtml(a.eigene || '') + '</textarea>';
+            }
             h += '<div id="ueb-glossar-hinweis"></div>';
             if (p.zielsprache === 'Mundart') {
                 h += '<div class="wz-row" style="margin-top:8px;">'
@@ -6721,7 +6848,7 @@
         
         function renderAdminTable() {
             var totalPages = Math.ceil(state.totalCount / CONFIG.ITEMS_PER_PAGE);
-            var html = '<div class="search-box"><input type="text" id="admin-search" class="input" placeholder="Suchen..." value="' + state.filter.mundart + '"><div style="margin-top:8px;font-size:13px;color:var(--text-muted);">' + state.totalCount + ' Einträge</div></div>';
+            var html = '<div class="search-box"><input type="search" id="admin-search" class="input" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Suchen..." value="' + state.filter.mundart + '"><div style="margin-top:8px;font-size:13px;color:var(--text-muted);">' + state.totalCount + ' Einträge</div></div>';
             html += '<div class="admin-table-container"><table class="admin-table"><thead><tr><th style="width:30px;">✗</th><th>Begriff</th><th>Reim</th><th>Wortart</th><th>Synonyme</th><th>Bedeutung</th><th>Kategorie</th></tr></thead><tbody>';
             state.currentPageData.forEach(function(w, i) {
                 html += '<tr style="' + (i % 2 === 0 ? 'background:var(--bg-tertiary);' : '') + '">';
@@ -6950,6 +7077,46 @@
             showToast('Abgemeldet', 'success');
         }
         
+        /* Suchen beim Tippen: auf Touch-Geräten (iPad) erst mit «Suchen»/Enter oder beim Verlassen des Feldes,
+           am Computer nach einer Tipp-Pause von 1,2 s. Während iOS ein Wort zusammensetzt (Diktat, Akzente) wird nie gesucht. */
+        var IST_TOUCH = (navigator.maxTouchPoints || 0) > 0 || ('ontouchstart' in window);
+        var suchFokus = null;
+        var suchZuletzt = { id: '', wert: null, t: 0 };
+        function suchFeld(el, setzen, laufenRoh) {
+            if (!el) return;
+            function laufen() {
+                var z = suchZuletzt;
+                if (z.id === el.id && z.wert === el.value && Date.now() - z.t < 1500) return;
+                suchZuletzt = { id: el.id, wert: el.value, t: Date.now() };
+                laufenRoh();
+            }
+            var tippen = false;
+            el.addEventListener('blur', function() { setTimeout(function() { var a = document.activeElement; if (a && a !== document.body && a.id !== el.id) suchFokus = null; }, 0); });
+            el.addEventListener('compositionstart', function() { tippen = true; });
+            el.addEventListener('compositionend', function(e) { tippen = false; setzen(e.target.value); });
+            el.addEventListener('input', function(e) {
+                setzen(e.target.value);
+                if (IST_TOUCH || tippen) { clearTimeout(state.searchDebounceTimer); return; }
+                clearTimeout(state.searchDebounceTimer);
+                state.searchDebounceTimer = setTimeout(function() { suchFokus = { id: el.id, t: Date.now() }; laufen(); }, CONFIG.DEBOUNCE_DELAY);
+            });
+            el.addEventListener('keydown', function(e) {
+                if (e.key !== 'Enter' || e.isComposing) return;
+                e.preventDefault();
+                clearTimeout(state.searchDebounceTimer);
+                setzen(el.value);
+                if (IST_TOUCH) el.blur(); else suchFokus = { id: el.id, t: Date.now() };
+                laufen();
+            });
+            if (IST_TOUCH) el.addEventListener('change', function() { setzen(el.value); laufen(); });
+        }
+        function suchFokusZurueck() {
+            if (!suchFokus || IST_TOUCH || Date.now() - suchFokus.t > 6000) { suchFokus = null; return; }
+            var el = document.getElementById(suchFokus.id);
+            if (el && document.activeElement !== el) { var n = el.value.length; el.focus(); try { el.setSelectionRange(n, n); } catch (e) {} }
+        }
+        function sucheWoerter() { state.currentPage = 1; state.filter.buchstabe = ''; return loadPageData(1, state.filter).then(render); }
+
         var debouncedSearch = debounce(function() { state.currentPage = 1; state.filter.buchstabe = ''; loadPageData(1, state.filter).then(render); }, CONFIG.DEBOUNCE_DELAY);
         var debouncedReimSearch = debounce(doReimSearch, CONFIG.DEBOUNCE_DELAY);
         var debouncedThesaurusSearch = debounce(doThesaurusSearch, CONFIG.DEBOUNCE_DELAY);
@@ -6957,17 +7124,17 @@
         function attachEventListeners() {
             var el;
             el = document.getElementById('search-mundart');
-            if (el) { el.addEventListener('input', function(e) { state.filter.mundart = e.target.value; debouncedSearch(); }); el.addEventListener('keypress', function(e) { if (e.key === 'Enter') { state.currentPage = 1; loadPageData(1, state.filter).then(render); }}); }
+            suchFeld(el, function(v) { state.filter.mundart = v; }, sucheWoerter);
             el = document.getElementById('search-deutsch');
-            if (el) el.addEventListener('input', function(e) { state.filter.deutsch = e.target.value; debouncedSearch(); });
+            suchFeld(el, function(v) { state.filter.deutsch = v; }, sucheWoerter);
             el = document.getElementById('search-volltext');
             if (el) el.addEventListener('change', function(e) { state.filter.volltext = e.target.checked; state.currentPage = 1; if (state.filter.mundart && state.filter.mundart.trim()) loadPageData(1, state.filter).then(render); });
             el = document.getElementById('search-reim');
-            if (el) { el.addEventListener('input', function(e) { state.filter.reim = e.target.value; debouncedReimSearch(); }); el.addEventListener('keypress', function(e) { if (e.key === 'Enter') doReimSearch(); }); }
+            suchFeld(el, function(v) { state.filter.reim = v; }, doReimSearch);
             el = document.getElementById('search-thesaurus');
-            if (el) { el.addEventListener('input', function(e) { state.filter.thesaurus = e.target.value; debouncedThesaurusSearch(); }); el.addEventListener('keypress', function(e) { if (e.key === 'Enter') doThesaurusSearch(); }); }
+            suchFeld(el, function(v) { state.filter.thesaurus = v; }, doThesaurusSearch);
             el = document.getElementById('admin-search');
-            if (el) el.addEventListener('input', function(e) { state.filter.mundart = e.target.value; debouncedSearch(); });
+            suchFeld(el, function(v) { state.filter.mundart = v; }, sucheWoerter);
             el = document.getElementById('search-edit-begriff');
             if (el) el.addEventListener('keypress', function(e) { if (e.key === 'Enter') searchBegriffToEdit(); });
             // Werkzeuge
@@ -7010,6 +7177,7 @@
                     + '<button class="btn" onclick="state.currentView=\'woerterbuch\';render()">Zurück zum Wörterbuch</button></div>';
             }
             attachEventListeners();
+            suchFokusZurueck();
         }
         
         function initNav() {
