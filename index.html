@@ -799,17 +799,29 @@
         }
         
         // Reimlexikon
+        // Unreiner Reim: gleicher Reim, sobald man Vokallänge (a/aa, ss/s), Rundung (ü/i, ö/e, öi/eu/ei, üe/ie, ä/e)
+        // und weich/hart (b/p, d/t, g/k/gg/ck) einebnet. Muss mit der Spalte «reim_lose» in Supabase übereinstimmen.
+        function reimLose(r) {
+            var s = (r || '').toLowerCase();
+            var von = 'éèàâyÿ', nach = 'eeaaii';
+            s = s.replace(/[éèàâyÿ]/g, function(c) { return nach.charAt(von.indexOf(c)); });
+            s = s.replace(/(öi|eu|äu)/g, 'ei').replace(/üe/g, 'ie').replace(/([aeiouäöü])\1/g, '$1');
+            s = s.replace(/ü/g, 'i').replace(/ö/g, 'e').replace(/ä/g, 'e');
+            s = s.replace(/(ck|gg|g|k)/g, 'k').replace(/(b|pp)/g, 'p').replace(/(dd|d|tt)/g, 't');
+            s = s.replace(/([bcdfghjklmnpqrstvwxz])\1/g, '$1');
+            return s;
+        }
         function searchReime(searchTerm) {
             if (!searchTerm || !searchTerm.trim()) return Promise.resolve({ rein: [], unrein: [] });
             var normalizedSearch = searchTerm.toLowerCase().trim();
             return supabaseCall('woerter?select=*&begriff=ilike.' + encodeURIComponent(normalizedSearch) + '&limit=1').then(function(searchResult) {
                 var entry = (searchResult && searchResult.length > 0) ? searchResult[0] : null;
                 var searchReim = (entry && entry.reim) ? entry.reim.toLowerCase().trim() : normalizedSearch;
-                var searchAss = (entry && entry.reim_assonanz) ? entry.reim_assonanz.toLowerCase().trim() : '';
+                var searchLose = (entry && entry.reim_lose) ? entry.reim_lose : reimLose(searchReim);
                 if (!searchReim) return { rein: [], unrein: [] };
                 var pRein = supabaseCall('woerter?select=*&reim=ilike.' + encodeURIComponent(searchReim) + '&order=begriff.asc&limit=200');
                 var pReinPart = supabaseCall('woerter?select=*&nebenform_reim=ilike.' + encodeURIComponent(searchReim) + '&order=begriff.asc&limit=200');
-                var pUnrein = searchAss ? supabaseCall('woerter?select=*&reim_assonanz=eq.' + encodeURIComponent(searchAss) + '&reim=neq.' + encodeURIComponent(searchReim) + '&order=begriff.asc&limit=200') : Promise.resolve([]);
+                var pUnrein = searchLose ? supabaseCall('woerter?select=*&reim_lose=eq.' + encodeURIComponent(searchLose) + '&reim=not.ilike.' + encodeURIComponent(searchReim) + '&order=begriff.asc&limit=200') : Promise.resolve([]);
                 return Promise.all([pRein, pReinPart, pUnrein]).then(function(res) {
                     var f = function(w) { return w.begriff.toLowerCase().trim() !== normalizedSearch; };
                     var reinBase = (res[0] || []).filter(f);
