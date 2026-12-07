@@ -418,8 +418,44 @@
             return regex.test(text);
         }
         
+        // Hochdeutsch-Suche in den Synonymen. Jedes Synonym wird einzeln geprüft; getrennt
+        // wird an Komma, Strichpunkt, Zeilenumbruch und an Nummern («1. Fischflosse 2. Hand»).
+        // Beginnt der Suchbegriff mit einem Grossbuchstaben (Nomen), zählt er innerhalb
+        // einer Wendung nur in derselben Schreibung: «Liebe» findet «Liebe machen» und
+        // «blinde Liebe», aber nicht «du liebe Zeit»; «Weg» nicht «geh weg».
+        // Ein Synonym, das genau dem Suchbegriff entspricht, zählt immer.
+        // Rückgabe: 3 = Synonym ist der Suchbegriff, 2 = Wendung beginnt damit,
+        // 1 = kommt in einer Wendung vor, 0 = kein Treffer.
+        // Die gefundene Wendung steht danach in synonymTreffer.wendung.
+        function synonymTeile(synonyme) {
+            return String(synonyme || '')
+                .split(/\s*[,;\n]\s*|\s+(?=\d+\.\s)/)
+                .map(function(t) { return t.replace(/^\s*\d+\.\s*/, '').trim(); })
+                .filter(Boolean);
+        }
+        function synonymTreffer(synonyme, suchRoh) {
+            var such = String(suchRoh || '').trim();
+            synonymTreffer.wendung = '';
+            if (!synonyme || !such) return 0;
+            var suchKlein = such.toLowerCase();
+            var nomen = /^[A-ZÄÖÜ]/.test(such);
+            var esc = (nomen ? such : suchKlein).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            var re = new RegExp('(^|[\\s.!?«»"(])' + esc + '($|[\\s.!?«»")])', nomen ? '' : 'i');
+            var best = 0, wendung = '';
+            synonymTeile(synonyme).forEach(function(t) {
+                if (best === 3) return;
+                if (t.toLowerCase().replace(/[.!?)]+$/, '') === suchKlein) { best = 3; wendung = ''; return; }
+                var m = re.exec(t);
+                if (!m) return;
+                var r = m.index === 0 ? 2 : 1;
+                if (r > best) { best = r; wendung = t; }
+            });
+            synonymTreffer.wendung = wendung;
+            return best;
+        }
+
         function firstSynonymOf(w) {
-            return ((w.synonyme || '').split(/[,;]/)[0] || '').replace(/^\s*\d+\.\s*/, '').trim().toLowerCase();
+            return (synonymTeile(w.synonyme)[0] || '').toLowerCase();
         }
         function directRank(w, term) {
             var fs = firstSynonymOf(w);
@@ -476,13 +512,20 @@
                 }
                 
                 if (filters.deutsch && filters.deutsch.trim()) {
-                    var searchDeutsch = filters.deutsch.trim().toLowerCase();
-                    results = results.filter(function(w) {
-                        // Muss als ganzes Wort in den Synonymen vorkommen
-                        return containsWholeWord(w.synonyme || '', searchDeutsch);
+                    var searchDeutschRoh = filters.deutsch.trim();
+                    var searchDeutsch = searchDeutschRoh.toLowerCase();
+                    results.forEach(function(w) {
+                        w._synRang = synonymTreffer(w.synonyme, searchDeutschRoh);
+                        w._wendung = synonymTreffer.wendung;
                     });
+                    results = results.filter(function(w) { return w._synRang > 0; });
                     results.forEach(function(w) { w._direct = (directRank(w, searchDeutsch) === 2); });
-                    results.sort(function(a, b) { return directRank(b, searchDeutsch) - directRank(a, searchDeutsch); });
+                    // Reihenfolge: direkte Entsprechung (erstes Synonym), dann eigenes Synonym,
+                    // dann Wendungen; innerhalb gleich alphabetisch (sort ist stabil).
+                    results.sort(function(a, b) {
+                        return (directRank(b, searchDeutsch) - directRank(a, searchDeutsch))
+                            || (b._synRang - a._synRang);
+                    });
                 }
                 
                 // Wenn clientseitig gefiltert, aktualisiere totalCount
@@ -907,6 +950,7 @@
             if (w.bedeutung) html += '<div class="card-row"><span class="card-label">Bedeutung:</span> ' + w.bedeutung + '</div>';
             if (w.kategorie) html += '<div class="card-kategorie">' + w.kategorie + '</div>';
             if (w._match) html += '<div class="card-row" style="color:var(--text-muted);font-size:12px;margin-top:6px;">🔎 gefunden im ' + w._match + '</div>';
+            if (w._wendung) html += '<div class="card-row" style="color:var(--text-muted);font-size:12px;margin-top:6px;">🔎 gefunden in der Wendung «' + _escVal(w._wendung) + '»</div>';
             html += '</div>';
             return html;
         }
