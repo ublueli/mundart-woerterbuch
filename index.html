@@ -476,7 +476,7 @@
             if (filters.mundart && filters.mundart.trim()) {
                 var mt = encodeURIComponent(filters.mundart.trim());
                 if (filters.volltext) queryParts.push('or=(begriff.ilike.*' + mt + '*,beispielsatz.ilike.*' + mt + '*,bemerkung.ilike.*' + mt + '*)');
-                else queryParts.push('begriff=ilike.*' + mt + '*');
+                else queryParts.push('or=(begriff.ilike.*' + mt + '*,nebenform.ilike.*' + mt + '*)');
             }
             if (filters.deutsch && filters.deutsch.trim()) queryParts.push('synonyme=ilike.*' + encodeURIComponent(filters.deutsch.trim()) + '*');
             if (filters.wortart && filters.wortart !== 'alle') queryParts.push('wortart=eq.' + encodeURIComponent(filters.wortart));
@@ -504,9 +504,12 @@
                         });
                     } else {
                         results = results.filter(function(w) {
-                            // Exakte Übereinstimmung oder als ganzes Wort im Begriff
+                            // Exakte Übereinstimmung oder als ganzes Wort im Begriff, sonst in der Nebenform
                             var begriff = (w.begriff || '').toLowerCase();
-                            return begriff === searchMundart || containsWholeWord(begriff, searchMundart);
+                            if (begriff === searchMundart || containsWholeWord(begriff, searchMundart)) return true;
+                            var neben = (w.nebenform || '').toLowerCase();
+                            if (neben && (neben === searchMundart || containsWholeWord(neben, searchMundart))) { w._neben = w.nebenform; return true; }
+                            return false;
                         });
                     }
                 }
@@ -650,43 +653,81 @@
         }
         
         // Ähnliche Wörter - NUR basierend auf Synonymen (Kategorie-Matching entfernt)
-        function loadSimilarWords(wort) {
-            var promises = [];
-            
-            // Suche nach gleichen Synonymen - nur ganze Wörter mit mindestens 4 Zeichen
-            if (wort.synonyme) {
-                var synonymList = wort.synonyme.split(/[,;]/).map(function(s) { return s.trim().toLowerCase(); });
-                synonymList.forEach(function(syn) {
-                    // Nur Synonyme mit mindestens 4 Zeichen und max 3 Abfragen
-                    if (syn.length >= 4 && promises.length < 3) {
-                        promises.push(
-                            supabaseCall('woerter?select=*&synonyme=ilike.*' + encodeURIComponent(syn) + '*&id=neq.' + wort.id + '&limit=5&order=begriff.asc')
-                        );
-                    }
-                });
+        // Synonyme mit Bedeutungsnummer zerlegen: «1. Kopf, Schädel 2. Verstand»
+        // → [{nr:1,teil:'Kopf'},{nr:1,teil:'Schädel'},{nr:2,teil:'Verstand'}]
+        function synonymeMitNummer(synonyme) {
+            var nr = 1, out = [];
+            String(synonyme || '').split(/\s*[,;\n]\s*|\s+(?=\d+\.\s)/).forEach(function(t) {
+                var m = /^\s*(\d+)\.\s*/.exec(t);
+                if (m) { nr = parseInt(m[1], 10); t = t.slice(m[0].length); }
+                t = t.trim();
+                if (t) out.push({ nr: nr, teil: t });
+            });
+            return out;
+        }
+        function synSchluessel(t) {
+            return String(t || '').toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ').trim();
+        }
+
+        // Verwandte Mundartwörter: Wörter, die mindestens ein ganzes Synonym mit «wort»
+        // teilen (kein Wortteil: «Liebe» findet nicht «Vorliebe»). Geordnet nach der Zahl
+        // gemeinsamer Synonyme, dann alphabetisch. Jedes Ergebnis erhält _gemeinsam
+        // (Zahl), _gemeinsamListe und _nr (Bedeutung von «wort», zu der es am besten passt).
+        function loadSimilarWords(wort, maxAnzahl) {
+            var teile = synonymeMitNummer(wort.synonyme);
+            var eigene = {};          // Schlüssel → Bedeutungsnummern
+            teile.forEach(function(x) {
+                var k = synSchluessel(x.teil);
+                if (k.length < 3) return;
+                (eigene[k] = eigene[k] || []).push(x.nr);
+            });
+            var keys = Object.keys(eigene);
+            if (!keys.length) return Promise.resolve([]);
+
+            var abfragen = [];
+            for (var i = 0; i < keys.length && i < 24; i += 8) {
+                var oder = keys.slice(i, i + 8).map(function(k) {
+                    return 'synonyme.ilike.' + encodeURIComponent('"*' + k.replace(/["\\*]/g, '') + '*"');
+                }).join(',');
+                abfragen.push(supabaseCall('woerter?select=*&id=neq.' + encodeURIComponent(wort.id)
+                    + '&or=(' + oder + ')&limit=400').catch(function() { return []; }));
             }
-            
-            // KATEGORIE-MATCHING ENTFERNT - zeigte oft unpassende Wörter
-            
-            if (promises.length === 0) return Promise.resolve([]);
-            
-            return Promise.all(promises).then(function(results) {
-                var allSimilar = [];
-                var seen = {};
-                results.forEach(function(result) {
-                    (result || []).forEach(function(w) {
-                        if (!seen[w.id]) {
-                            seen[w.id] = true;
-                            allSimilar.push(w);
-                        }
+            return Promise.all(abfragen).then(function(listen) {
+                var gesehen = {}, out = [];
+                listen.forEach(function(liste) {
+                    (liste || []).forEach(function(w) {
+                        if (gesehen[w.id]) return;
+                        gesehen[w.id] = true;
+                        var gemeinsam = [], proNr = {};
+                        var schonDa = {};
+                        synonymeMitNummer(w.synonyme).forEach(function(x) {
+                            var k = synSchluessel(x.teil);
+                            if (!eigene[k] || schonDa[k]) return;
+                            schonDa[k] = true;
+                            gemeinsam.push(x.teil);
+                            eigene[k].forEach(function(n) { proNr[n] = (proNr[n] || 0) + 1; });
+                        });
+                        if (!gemeinsam.length) return;
+                        var besteNr = 1, besteZahl = -1;
+                        Object.keys(proNr).forEach(function(n) {
+                            if (proNr[n] > besteZahl) { besteZahl = proNr[n]; besteNr = parseInt(n, 10); }
+                        });
+                        w._gemeinsam = gemeinsam.length;
+                        w._gemeinsamListe = gemeinsam;
+                        w._nr = besteNr;
+                        out.push(w);
                     });
                 });
-                return allSimilar.slice(0, 10);
+                out.sort(function(a, b) {
+                    return (b._gemeinsam - a._gemeinsam)
+                        || String(a.begriff || '').localeCompare(String(b.begriff || ''), 'de-CH');
+                });
+                return maxAnzahl ? out.slice(0, maxAnzahl) : out;
             });
         }
         
         function showWordDetail(wort) {
-            loadSimilarWords(wort).then(function(similar) {
+            loadSimilarWords(wort, 15).then(function(similar) {
                 var content = renderCardContent(wort);
                 
                 // Bearbeiten-Button
@@ -701,7 +742,7 @@
                 if (similar.length > 0) {
                     content += '<div class="similar-words"><h4>📚 Wörter mit ähnlicher Bedeutung</h4>';
                     similar.forEach(function(w) {
-                        content += '<span class="similar-word-chip" onclick="closeModal(); setTimeout(function() { showWordDetailById(' + w.id + '); }, 100);">' + w.begriff + '</span>';
+                        content += '<span class="similar-word-chip" title="gemeinsam: ' + _escVal(w._gemeinsamListe.join(', ')) + '" onclick="closeModal(); setTimeout(function() { showWordDetailById(' + w.id + '); }, 100);">' + w.begriff + '</span>';
                     });
                     content += '</div>';
                 }
@@ -950,6 +991,7 @@
             if (w.bedeutung) html += '<div class="card-row"><span class="card-label">Bedeutung:</span> ' + w.bedeutung + '</div>';
             if (w.kategorie) html += '<div class="card-kategorie">' + w.kategorie + '</div>';
             if (w._match) html += '<div class="card-row" style="color:var(--text-muted);font-size:12px;margin-top:6px;">🔎 gefunden im ' + w._match + '</div>';
+            if (w._neben) html += '<div class="card-row" style="color:var(--text-muted);font-size:12px;margin-top:6px;">🔎 gefunden über die Nebenform «' + _escVal(w._neben) + '»</div>';
             if (w._wendung) html += '<div class="card-row" style="color:var(--text-muted);font-size:12px;margin-top:6px;">🔎 gefunden in der Wendung «' + _escVal(w._wendung) + '»</div>';
             html += '</div>';
             return html;
@@ -962,37 +1004,78 @@
         function renderThesaurus() {
             var searchTerm = state.filter.thesaurus || '';
             var html = '<div class="search-box">';
-            html += '<input type="search" id="search-thesaurus" class="input" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Mundartbegriff eingeben..." value="' + searchTerm + '">';
-            html += '<div class="search-hint">💡 Verwandte Mundartwörter über gemeinsame Bedeutung</div></div>';
+            html += '<input type="search" id="search-thesaurus" class="input" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Mundartbegriff eingeben..." value="' + _escVal(searchTerm) + '">';
+            html += '<div class="search-hint">💡 Verwandte Mundartwörter über gemeinsame Synonyme – je mehr gemeinsame, desto weiter oben</div></div>';
             if (thesaurusLoading) {
                 html += '<div class="loading"><div class="spinner"></div></div>';
             } else if (!searchTerm.trim()) {
                 html += '<div class="empty">Gib einen Begriff ein</div>';
             } else if (!thesaurusResults) {
                 html += '<div class="empty">Kein Eintrag gefunden</div>';
+            } else if (thesaurusResults.auswahl) {
+                html += '<div class="reim-section"><h3>' + (thesaurusResults.genau ? 'Mehrere Einträge – welchen meinst du?' : 'Kein genauer Treffer. Meinst du …') + '</h3>';
+                thesaurusResults.auswahl.forEach(function(w) {
+                    html += '<div class="card" onclick="thesaurusWaehle(' + w.id + ')"><h3>' + w.begriff + '</h3>'
+                          + (w.nebenform ? '<div class="card-row"><span class="card-label">Nebenform:</span> ' + w.nebenform + '</div>' : '')
+                          + '<div class="card-row">' + _escVal(String(w.bedeutung || w.synonyme || '').slice(0, 140)) + '</div></div>';
+                });
+                html += '</div>';
             } else {
                 html += renderCard(thesaurusResults.wort);
-                html += '<div class="reim-section"><h3>Verwandte Mundartwörter (' + thesaurusResults.related.length + ')</h3>';
-                if (thesaurusResults.related.length === 0) html += '<div class="empty">Keine verwandten Wörter gefunden</div>';
-                else thesaurusResults.related.forEach(function(w) { html += renderCard(w); });
+                var rel = thesaurusResults.related;
+                html += '<div class="reim-section"><h3>Verwandte Mundartwörter (' + rel.length + ')</h3>';
+                if (rel.length === 0) html += '<div class="empty">Keine verwandten Wörter gefunden</div>';
+                else {
+                    var bedeutungen = {};
+                    synonymeMitNummer(thesaurusResults.wort.synonyme).forEach(function(x) { (bedeutungen[x.nr] = bedeutungen[x.nr] || []).push(x.teil); });
+                    var nrn = Object.keys(bedeutungen).map(Number).sort(function(a, b) { return a - b; });
+                    var gruppieren = nrn.length > 1;
+                    (gruppieren ? nrn : [null]).forEach(function(nr) {
+                        var gruppe = rel.filter(function(w) { return nr === null || w._nr === nr; });
+                        if (!gruppe.length) return;
+                        if (gruppieren) html += '<h4 style="margin:18px 0 6px;color:var(--text-muted);font-size:14px;">' + nr + '. ' + _escVal(bedeutungen[nr].slice(0, 4).join(', ')) + ' (' + gruppe.length + ')</h4>';
+                        gruppe.forEach(function(w) {
+                            html += renderCard(w).replace(/<\/div>$/, '<div class="card-row" style="color:var(--text-muted);font-size:12px;margin-top:6px;">🔗 gemeinsam: ' + _escVal(w._gemeinsamListe.join(', ')) + '</div></div>');
+                        });
+                    });
+                }
                 html += '</div>';
             }
             return html;
         }
 
+        function thesaurusZeige(wort) {
+            thesaurusLoading = true; render();
+            loadSimilarWords(wort, 80).then(function(similar) {
+                thesaurusResults = { wort: wort, related: similar || [] };
+                thesaurusLoading = false; render();
+            });
+        }
+
+        function thesaurusWaehle(id) {
+            supabaseCall('woerter?select=*&id=eq.' + encodeURIComponent(id)).then(function(d) {
+                if (d && d.length) thesaurusZeige(d[0]);
+            });
+        }
+
+        // Suche über Begriff UND Nebenform (bei Verben das Partizip: «gange» findet «gah»).
+        // Mehrere gleich geschriebene Einträge → Auswahl; kein genauer Treffer → Vorschläge.
         function doThesaurusSearch() {
             var searchTerm = state.filter.thesaurus;
             if (!searchTerm || !searchTerm.trim()) { thesaurusResults = null; render(); return; }
             thesaurusLoading = true; render();
-            var q = searchTerm.toLowerCase().trim();
-            supabaseCall('woerter?select=*&begriff=ilike.' + encodeURIComponent(q) + '&limit=1').then(function(found) {
-                if (!found || found.length === 0) { thesaurusResults = null; thesaurusLoading = false; render(); return; }
-                var wort = found[0];
-                loadSimilarWords(wort).then(function(similar) {
-                    thesaurusResults = { wort: wort, related: similar || [] };
+            var q = searchTerm.trim();
+            var qq = encodeURIComponent('"' + q.replace(/["\\*]/g, '') + '"');
+            supabaseCall('woerter?select=*&or=(begriff.ilike.' + qq + ',nebenform.ilike.' + qq + ')&order=begriff.asc&limit=20').then(function(found) {
+                found = found || [];
+                if (found.length === 1) { thesaurusZeige(found[0]); return; }
+                if (found.length > 1) { thesaurusResults = { auswahl: found, genau: true }; thesaurusLoading = false; render(); return; }
+                var qa = encodeURIComponent('"' + q.replace(/["\\*]/g, '') + '*"');
+                return supabaseCall('woerter?select=id,begriff,nebenform,bedeutung,synonyme&or=(begriff.ilike.' + qa + ',nebenform.ilike.' + qa + ')&order=begriff.asc&limit=10').then(function(v) {
+                    thesaurusResults = (v && v.length) ? { auswahl: v, genau: false } : null;
                     thesaurusLoading = false; render();
                 });
-            });
+            }).catch(function() { thesaurusResults = null; thesaurusLoading = false; render(); });
         }
 
         // Wörterbuch View
