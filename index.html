@@ -834,6 +834,7 @@
             var fields = ['begriff', 'reim', 'wortart', 'kategorie', 'nebenform', 'nebenform_reim', 'reim_assonanz', 'synonyme', 'bedeutung', 'beispielsatz', 'bemerkung'];
             var data = {};
             fields.forEach(function(f) { var el = document.getElementById('adm_' + f); if (el) { var v = el.value.trim(); data[f] = (v === '' ? null : v); } });
+            if (!normPruefenOk(data)) return;
             data.updated_at = new Date().toISOString().slice(0, 10);
             supabaseCall('woerter?id=eq.' + id, { method: 'PATCH', body: JSON.stringify(data) }).then(function() {
                 showToast('✓ Gespeichert', 'success');
@@ -847,7 +848,8 @@
         }
         
         function loadPendingChanges() {
-            return supabaseCall('pending_changes?select=*&order=created_at.desc').then(function(data) {
+            // Nur offene Vorschläge: bereits übernommene (status «approved») nicht mehr anzeigen.
+            return supabaseCall('pending_changes?select=*&or=(status.eq.pending,status.is.null)&order=created_at.desc').then(function(data) {
                 state.pendingChanges = data || [];
                 return data;
             });
@@ -1426,6 +1428,7 @@
                 created_at: new Date().toISOString()
             };
             
+            if (!normPruefenOk(data)) return;
             console.log('Sende Vorschlag:', data);
             
             supabaseCall('pending_changes', { method: 'POST', body: JSON.stringify(data) })
@@ -1470,14 +1473,17 @@
           + 'gymnastik,gymnasium,gymi,symphonie,sinfonie,sympathie,syntax,synode,hysterie,hysterisch,zyklus,zynisch,'
           + 'hypothek,hypothese,dynastie,dynamit,psychologie,mythologie,ägypten,ägyptisch,krystall,kristall,'
           + 'typograf,typografie,zypresse,myrte,zyklon,embryo,larynx,pyromane,styropor,polyester,nylon,vinyl,'
-          + 'labyrinth,anonym,homonym,antonym,pseudonym,zyklop,myriade,tyrannei,byte,bypass,curry,rally,derby').split(',');
+          + 'labyrinth,anonym,homonym,antonym,pseudonym,zyklop,myriade,tyrannei,byte,bypass,curry,rally,derby,'
+          + 'volley,rhythm,lymph,cyrano,gryph,recycl,savoy,energy,penalty,birthday,friday,skinny,pony,yb,mayo,hey,gays').split(',');
 
         var REGEL_ANGLEICH = {
             'ech':'ich','esch':'isch','met':'mit','mech':'mich','sech':'sich','be':'bi','send':'sind','hed':'het',
             'om':'um','ond':'und','god':'got','öbis':'öppis','gled':'gleed','drengend':'dringend','senn':'sinn',
             'entscholdigong':'Entschuldigung','wösseschaft':'Wüsseschaft','öberchome':'überchome','aso':'also',
             'frölein':'Fröilein','öber':'öpper','chond':'chund','vel':'vil',
-            'villicht':'villecht','vielecht':'villecht','sösch':'söscht','irged':'irgend','hötzotags':'hützutags','hützotags':'hützutags',
+            'villicht':'vilecht','vielecht':'vilecht','villecht':'vilecht','vilicht':'vilecht','vielleicht':'vilecht',
+            'lüt':'Lüüt','aifach':'eifach','sunntig':'Suntig','sundig':'Suntig','mäntig':'Mändig','mäntag':'Mändig',
+            'dr':'de','jetzt':'jetz','sösch':'söscht','irged':'irgend','hötzotags':'hützutags','hützotags':'hützutags',
             'nor':'nur','bispel':'bispil','bischpel':'bispil','ehne':'öich','euch':'öich','euer':'öier','euchi':'öiri','euchne':'öichne','üchne':'öichne',
             'eus':'öis','euse':'öise','eusi':'öisi','eues':'öies','ned':'nid','nöd':'nid','symphatisch':'sympathisch',
             'zsäme':'zäme','gsy':'gsii','gsyn':'gsii','zyt':'ziit','wyt':'wiit',
@@ -1494,7 +1500,7 @@
             // feste Schreibungen
             'jo':'ja','joo':'ja','nüd':'nüt','well':'wil','hus':'Huus','fast':'fascht','mol':'Mal',
             'nöchscht':'nächscht','nöchschte':'nächschte','naase':'Nase','wiso':'wisoo','sowiso':'sowisoo',
-            'iich':'ich','ischt':'isch','jetzt':'jetz','tüf':'tüüf','riesegross':'riisegross',
+            'iich':'ich','ischt':'isch','tüf':'tüüf','riesegross':'riisegross',
             'sauviecher':'Sauviicher','ehm':'ihm','vorbeldlech':'vorbildlech',
             // eu/äu -> öi
             'neu':'nöi','neue':'nöie','neui':'nöii','neus':'nöis','neuste':'nöischte',
@@ -1525,6 +1531,9 @@
             var lw = w.toLowerCase();
             if (REGEL_Y_OK.indexOf(lw) >= 0) return true;
             if (REGEL_Y_MUSTER.test(lw)) return true;
+            // Englisches und Namen: y am Wortende (sorry, hey, away, Billy) oder am Anfang (yolo, yallah)
+            if (lw.length >= 4 && /y$/.test(lw)) return true;
+            if (/^y[aeiou]/.test(lw)) return true;
             // Zusammensetzungen: «Olympiasiiger» enthält «olympia»
             for (var i = 0; i < REGEL_Y_OK.length; i++) {
                 var st = REGEL_Y_OK[i];
@@ -1541,8 +1550,11 @@
         }
 
         // «scht/schp» am Wortanfang oder direkt nach einer Vorsilbe -> st/sp
+        // scht nach scheinbarer Vorsilbe, aber zum Stamm gehörig: «geschter» (gestern), «beschtens», «erschter»
+        var REGEL_SCHT_STAMM = /^(vor)?(geschter|geschtrig|beschti|beschte|beschtens|erschter|erschti|erschte|erschtens)/;
         function regelSchtAmAnfang(w) {
             var lw = w.toLowerCase();
+            if (REGEL_SCHT_STAMM.test(lw)) return null;
             var pre = ['', 'g', 'b', 'be', 'ge', 'ver', 'zer', 'ent', 'er', 'uf', 'us', 'ab', 'aa', 'ii', 'vor', 'über', 'um'];
             for (var i = 0; i < pre.length; i++) {
                 var p = pre[i];
@@ -1610,6 +1622,45 @@
                 if (s2) funde.push({ art:'hinweis', regel:'st/sp', text:'Im Wortinnern evtl. «scht»/«schp» – bitte prüfen', vorschlag: s2 });
             }
             return funde;
+        }
+
+        // Normprüfung beim Speichern: Hinweise (keine Sperre) zu Mundartfeldern (Begriff, Nebenform,
+        // Beispielsatz) nach der Regel-Maschine, dazu Endung -lich -> -lech; in den hochdeutschen
+        // Feldern nur ß und deutsche Anführungszeichen. Gibt eine Liste von Textzeilen zurück.
+        function normHinweise(d) {
+            var aus = [], gesehen = {};
+            function neu(z) { if (!gesehen[z]) { gesehen[z] = 1; aus.push(z); } }
+            [['begriff','Begriff'],['nebenform','Nebenform'],['beispielsatz','Beispielsatz']].forEach(function(f) {
+                var t = d && d[f[0]];
+                if (!t) return;
+                (String(t).match(/[A-Za-zÀ-ÖØ-öø-ÿ'’´`]+/g) || []).forEach(function(w) {
+                    var treffer = 0;
+                    var lw = w.toLowerCase();
+                    regelPruefeWort(w).forEach(function(x) {
+                        if (x.art === 'hinweis') return;            // st/sp im Wortinnern: zu unsicher
+                        if (lw === 'well') return;                  // «ich well» (will) ist richtig
+                        treffer++;
+                        neu(f[1] + ': «' + w + '» → «' + x.vorschlag + '» (' + x.text + ')');
+                    });
+                    if (!treffer && /lich(e|i|s|er|ere|eri)?$/i.test(w) && !regelIstLehnY(w)
+                        && !/(glich|schlich)(e|i|s|er)?$/i.test(w))   // «glich», «schliche» sind Mundart
+                        neu(f[1] + ': «' + w + '» → Endung «-lech» (Hausnorm)');
+                });
+            });
+            [['synonyme','Synonyme'],['bedeutung','Bedeutung'],['bemerkung','Bemerkung']].forEach(function(f) {
+                var t = d && d[f[0]];
+                if (!t) return;
+                if (/ß/.test(t)) neu(f[1] + ': «ß» → «ss»');
+                if (/[„“]/.test(t)) neu(f[1] + ': Anführungszeichen „…“ → «…»');
+            });
+            return aus;
+        }
+        function normPruefenOk(d) {
+            var h = normHinweise(d);
+            if (!h.length) return true;
+            var zeigen = h.slice(0, 15);
+            if (h.length > 15) zeigen.push('… und ' + (h.length - 15) + ' weitere');
+            return confirm('Hinweise zur Hausnorm:\n\n' + zeigen.join('\n') + '\n\nTrotzdem speichern?');
         }
 
         // ACHTUNG: Seit der neuen Hausnorm sind und, mit, nur, immer, sich, sind, wird, für, nach, zum, vom,
@@ -5197,6 +5248,7 @@
         }
 
         function admNeuWirklichSpeichern(d) {
+            if (!normPruefenOk(d)) return;
             var heute = new Date().toISOString().slice(0,10);
             d.created_at = heute; d.updated_at = heute;
             if (d.reim && !d.reim_assonanz) {
