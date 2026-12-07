@@ -239,7 +239,9 @@
         .ki-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         @media (max-width: 700px) { .ki-grid { grid-template-columns: 1fr; } }
             input[type=search].input { -webkit-appearance: none; appearance: none; }
-    </style>
+            .wort-link { color: var(--accent-color); text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+        .wort-link:hover { text-decoration-style: solid; }
+</style>
 </head>
 <body>
     <div class="header">
@@ -740,8 +742,49 @@
             });
         }
         
+        // Mundartwörter in «…» der Bemerkung, die selber im Wörterbuch stehen → anklickbar
+        function zitatBegriffe(text) {
+            var out = [], seen = {};
+            String(text || '').replace(/«([^«»]{1,60})»/g, function(m, t) {
+                t = t.trim();
+                var k = t.toLowerCase();
+                if (t && !seen[k] && !/[",()*%_\\]/.test(t)) { seen[k] = 1; out.push(t); }
+                return m;
+            });
+            return out.slice(0, 40);
+        }
+        function ladeWortLinks(wort) {
+            var teile = zitatBegriffe(wort.bemerkung);
+            if (!teile.length) return Promise.resolve({});
+            var bed = [];
+            teile.forEach(function(t) { bed.push('begriff.ilike."' + t + '"'); bed.push('nebenform.ilike."' + t + '"'); });
+            return supabaseCall('woerter?select=id,begriff,nebenform&limit=200&or=(' + encodeURIComponent(bed.join(',')) + ')')
+                .then(function(data) {
+                    var map = {};
+                    (data || []).forEach(function(w) {
+                        if (String(w.id) === String(wort.id)) return;
+                        [w.begriff, w.nebenform].forEach(function(f) {
+                            if (!f) return;
+                            var k = f.trim().toLowerCase();
+                            // bei mehreren Treffern den Eintrag nehmen, dessen Begriff passt
+                            if (!map[k] || (w.begriff && w.begriff.trim().toLowerCase() === k)) map[k] = w.id;
+                        });
+                    });
+                    return map;
+                }).catch(function() { return {}; });
+        }
+        function bemerkungMitLinks(text, map) {
+            return String(text).replace(/«([^«»]{1,60})»/g, function(m, t) {
+                var id = map && map[t.trim().toLowerCase()];
+                if (id == null) return m;
+                return '«<a href="#" class="wort-link" title="Eintrag öffnen" onclick="event.preventDefault(); event.stopPropagation(); closeModal(); setTimeout(function(){ showWordDetailById(\'' + String(id).replace(/'/g, '') + '\'); }, 100);">' + t + '</a>»';
+            }).replace(/\n/g, '<br>');
+        }
+
         function showWordDetail(wort) {
-            loadSimilarWords(wort, 15).then(function(similar) {
+            Promise.all([loadSimilarWords(wort, 15), ladeWortLinks(wort)]).then(function(res) {
+                var similar = res[0];
+                wort._links = res[1];
                 var content = renderCardContent(wort);
                 
                 // Bearbeiten-Button
@@ -1011,7 +1054,7 @@
             if (w.synonyme) html += '<div class="card-row"><span class="card-label">Synonyme:</span> ' + w.synonyme.replace(/\n/g, '<br>') + '</div>';
             if (w.bedeutung) html += '<div class="card-row"><span class="card-label">Bedeutung:</span> ' + w.bedeutung.replace(/\n/g, '<br>') + '</div>';
             if (w.beispielsatz) html += '<div class="card-row"><span class="card-label">Beispiel:</span> <em>"' + w.beispielsatz.replace(/\n/g, '<br>') + '"</em></div>';
-            if (w.bemerkung) html += '<div class="card-row"><span class="card-label">Bemerkung:</span> ' + w.bemerkung.replace(/\n/g, '<br>') + '</div>';
+            if (w.bemerkung) html += '<div class="card-row"><span class="card-label">Bemerkung:</span> ' + (w._links ? bemerkungMitLinks(w.bemerkung, w._links) : w.bemerkung.replace(/\n/g, '<br>')) + '</div>';
             if (w.kategorie) html += '<div class="card-kategorie">' + w.kategorie + '</div>';
             return html;
         }
