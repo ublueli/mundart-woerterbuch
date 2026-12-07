@@ -766,26 +766,64 @@
                         [w.begriff, w.nebenform].forEach(function(f) {
                             if (!f) return;
                             var k = f.trim().toLowerCase();
-                            // bei mehreren Treffern den Eintrag nehmen, dessen Begriff passt
-                            if (!map[k] || (w.begriff && w.begriff.trim().toLowerCase() === k)) map[k] = w.id;
+                            var istBegriff = w.begriff && w.begriff.trim().toLowerCase() === k;
+                            if (!map[k]) map[k] = { begriff: [], neben: [] };
+                            var liste = istBegriff ? map[k].begriff : map[k].neben;
+                            if (liste.indexOf(String(w.id)) < 0) liste.push(String(w.id));
                         });
                     });
+                    // gleichlautende Begriffe gehen vor Nebenformen
+                    Object.keys(map).forEach(function(k) { map[k] = map[k].begriff.length ? map[k].begriff : map[k].neben; });
                     return map;
                 }).catch(function() { return {}; });
         }
         function bemerkungMitLinks(text, map) {
             return String(text).replace(/«([^«»]{1,60})»/g, function(m, t) {
-                var id = map && map[t.trim().toLowerCase()];
-                if (id == null) return m;
-                return '«<a href="#" class="wort-link" title="Eintrag öffnen" onclick="event.preventDefault(); event.stopPropagation(); closeModal(); setTimeout(function(){ showWordDetailById(\'' + String(id).replace(/'/g, '') + '\'); }, 100);">' + t + '</a>»';
+                var ids = map && map[t.trim().toLowerCase()];
+                if (!ids || !ids.length) return m;
+                var arg = ids.map(function(i) { return String(i).replace(/[^0-9A-Za-z_-]/g, ''); }).join(',');
+                return '«<a href="#" class="wort-link" title="' + (ids.length > 1 ? 'Mehrere Einträge – auswählen' : 'Eintrag öffnen') + '" onclick="event.preventDefault(); event.stopPropagation(); wortLinkOeffnen(\'' + arg + '\');">' + t + '</a>»';
             }).replace(/\n/g, '<br>');
         }
 
+        // Link mit einem Ziel → direkt öffnen; mit mehreren (gleichlautende Einträge) → Auswahl
+        function wortLinkOeffnen(idListe) {
+            var ids = String(idListe).split(',').filter(Boolean);
+            if (ids.length === 1) { closeModal(); setTimeout(function() { showWordDetailById(ids[0]); }, 100); return; }
+            supabaseCall('woerter?select=id,begriff,wortart,bedeutung&id=in.(' + ids.join(',') + ')').then(function(data) {
+                showModal('Welcher Eintrag?', gleichlautendeAuswahlHtml(data || [], null));
+            });
+        }
+        function gleichlautendeAuswahlHtml(liste, aktuelleId) {
+            liste = liste.slice().sort(function(a, b) { return Number(a.id) - Number(b.id); });
+            var html = '';
+            liste.forEach(function(w, i) {
+                var ist = aktuelleId != null && String(w.id) === String(aktuelleId);
+                var kurz = String(w.bedeutung || '').replace(/^1\.\s*/, '').split(/\s2\.\s|;|\. /)[0].slice(0, 90);
+                html += '<div class="card-row" style="' + (ist ? 'opacity:.6;' : 'cursor:pointer;') + '"' + (ist ? '' : ' onclick="closeModal(); setTimeout(function(){ showWordDetailById(\'' + String(w.id).replace(/[^0-9A-Za-z_-]/g, '') + '\'); }, 100);"') + '>'
+                    + '<strong' + (ist ? '' : ' class="wort-link"') + '>' + _escVal(w.begriff) + ' (' + (i + 1) + ')</strong>'
+                    + ' <span style="color:var(--text-muted);font-size:13px;">' + _escVal(w.wortart || '') + ' – ' + _escVal(kurz) + (ist ? ' · dieser Eintrag' : '') + '</span></div>';
+            });
+            return html;
+        }
+        function ladeGleichlautende(wort) {
+            if (!wort.begriff) return Promise.resolve([]);
+            var b = String(wort.begriff).trim();
+            if (/[",()*%_\\]/.test(b)) return Promise.resolve([]);
+            return supabaseCall('woerter?select=id,begriff,wortart,bedeutung&limit=10&begriff=ilike.' + encodeURIComponent('"' + b + '"'))
+                .then(function(d) { return (d || []).length > 1 ? d : []; }).catch(function() { return []; });
+        }
+
         function showWordDetail(wort) {
-            Promise.all([loadSimilarWords(wort, 15), ladeWortLinks(wort)]).then(function(res) {
+            Promise.all([loadSimilarWords(wort, 15), ladeWortLinks(wort), ladeGleichlautende(wort)]).then(function(res) {
                 var similar = res[0];
                 wort._links = res[1];
+                var gleich = res[2];
                 var content = renderCardContent(wort);
+                if (gleich.length) {
+                    content += '<div style="margin-top:12px;padding:10px 12px;border:1px solid var(--border-color);border-radius:8px;">'
+                        + '<div class="card-label" style="margin-bottom:6px;">Gleichlautende Einträge</div>' + gleichlautendeAuswahlHtml(gleich, wort.id) + '</div>';
+                }
                 
                 // Bearbeiten-Button
                 content += '<div style="margin-top: 15px; padding-top: 15px; border-top: 1px solid var(--border-color);">';
