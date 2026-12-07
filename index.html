@@ -5111,12 +5111,31 @@
             return (s || '').trim().replace(/["(),*]/g, '');
         }
 
+        function admVariantenRegex(roh) {
+            var t = String(roh || '').toLowerCase().replace(/[-\s]+/g, ' ').trim()
+                .replace(/([aeiouäöü])\1+/g, '$1').replace(/üe/g, 'ü').replace(/ie/g, 'i');
+            var teile = [];
+            for (var i = 0; i < t.length; i++) {
+                var c = t.charAt(i);
+                if (c === ' ') { teile.push('[- ]?'); continue; }
+                if (c === 'ü') teile.push('(üe|üü|ü)');
+                else if (c === 'i') teile.push('(ie|ii|i)');
+                else if ('aeouäö'.indexOf(c) >= 0) teile.push(c + '{1,2}');
+                else if (/[a-zàâçéèêëîïôûß]/.test(c)) teile.push(c);
+                else teile.push('.?');                   // Satzzeichen u. Ä.: beliebig, auch fehlend
+                if (i < t.length - 1 && t.charAt(i + 1) !== ' ' && c !== ' ') teile.push('-?');
+            }
+            return '^' + teile.join('') + '[!?.]?$';
+        }
+
         function admDublettenSuche(begriff) {
             var b = admDublSauber(begriff);
             if (!b) return Promise.resolve([]);
-            var q = encodeURIComponent(b);
+            // Auch Schreibvarianten: Doppelvokal (Ziischtig/Zischtig, suuber/suber), üe/ü, ie/i,
+            // Bindestrich oder Leerzeichen (häb-chläb/häbchläb) – sonst entstehen Dubletten.
+            var q = encodeURIComponent('"' + admVariantenRegex(b) + '"');
             return supabaseCall('woerter?select=id,begriff,wortart,bedeutung,nebenform'
-                    + '&or=(begriff.ilike.' + q + ',nebenform.ilike.' + q + ')&limit=8')
+                    + '&or=(begriff.imatch.' + q + ',nebenform.imatch.' + q + ')&limit=8')
                 .then(function(d) {
                     d = d || [];
                     if (state.admEditId) d = d.filter(function(t) { return String(t.id) !== String(state.admEditId); });
