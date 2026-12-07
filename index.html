@@ -454,6 +454,14 @@
             return best;
         }
 
+        // Regex für die Datenbank: Suchbegriff als ganzes Wort (Umlaute zählen als
+        // Buchstaben). Sonderzeichen werden zu «.», das ist nur weiter gefasst; die
+        // App prüft danach genau.
+        function ganzWortRegex(roh) {
+            var t = String(roh || '').trim().replace(/[.*+?^${}()|[\]\\"]/g, '.');
+            return '(^|[^[:alnum:]])' + t + '($|[^[:alnum:]])';
+        }
+
         function firstSynonymOf(w) {
             return (synonymTeile(w.synonyme)[0] || '').toLowerCase();
         }
@@ -468,17 +476,23 @@
             var offset = (page - 1) * CONFIG.ITEMS_PER_PAGE;
             var queryParts = [];
             
-            // Für Mundart und Deutsch laden wir mehr Daten und filtern clientseitig
+            // Für Mundart und Deutsch filtert die Datenbank schon nach GANZEN Wörtern
+            // (Regex, Gross/klein egal); die App sortiert dann fein aus und blättert selbst.
+            // Früher kamen hier Wortteile mit Grenze 500, alphabetisch – dabei fielen bei
+            // häufigen Wörtern («sein», «de») Hunderte Treffer hinten weg.
             var needsClientFilter = (filters.mundart && filters.mundart.trim()) || (filters.deutsch && filters.deutsch.trim());
-            var loadLimit = needsClientFilter ? 500 : CONFIG.ITEMS_PER_PAGE;
+            var loadLimit = needsClientFilter ? 1000 : CONFIG.ITEMS_PER_PAGE;
             var loadOffset = needsClientFilter ? 0 : offset;
             
             if (filters.mundart && filters.mundart.trim()) {
                 var mt = encodeURIComponent(filters.mundart.trim());
                 if (filters.volltext) queryParts.push('or=(begriff.ilike.*' + mt + '*,beispielsatz.ilike.*' + mt + '*,bemerkung.ilike.*' + mt + '*)');
-                else queryParts.push('or=(begriff.ilike.*' + mt + '*,nebenform.ilike.*' + mt + '*)');
+                else {
+                    var mr = encodeURIComponent('"' + ganzWortRegex(filters.mundart) + '"');
+                    queryParts.push('or=(begriff.imatch.' + mr + ',nebenform.imatch.' + mr + ')');
+                }
             }
-            if (filters.deutsch && filters.deutsch.trim()) queryParts.push('synonyme=ilike.*' + encodeURIComponent(filters.deutsch.trim()) + '*');
+            if (filters.deutsch && filters.deutsch.trim()) queryParts.push('synonyme=imatch.' + encodeURIComponent(ganzWortRegex(filters.deutsch)));
             if (filters.wortart && filters.wortart !== 'alle') queryParts.push('wortart=eq.' + encodeURIComponent(filters.wortart));
             if (filters.kategorie && filters.kategorie !== 'alle') queryParts.push('kategorie=eq.' + encodeURIComponent(filters.kategorie));
             if (filters.buchstabe && filters.buchstabe.trim()) queryParts.push('begriff=ilike.' + encodeURIComponent(filters.buchstabe) + '*');
@@ -895,17 +909,34 @@
             s = s.replace(/([bcdfghjklmnpqrstvwxz])\1/g, '$1');
             return s;
         }
-        function searchReime(searchTerm) {
+        // Sucht den Begriff auch in der Nebenform («gange» → Reim des Partizips).
+        // Gibt es mehrere Einträge mit verschiedenem Reim, wird der gewählte (Index
+        // «wahl») genommen und die anderen als Varianten zurückgegeben.
+        // Grenze 1000 statt 200: auf «a» reimen über 230 Wörter.
+        function searchReime(searchTerm, wahl) {
             if (!searchTerm || !searchTerm.trim()) return Promise.resolve({ rein: [], unrein: [] });
             var normalizedSearch = searchTerm.toLowerCase().trim();
-            return supabaseCall('woerter?select=*&begriff=ilike.' + encodeURIComponent(normalizedSearch) + '&limit=1').then(function(searchResult) {
-                var entry = (searchResult && searchResult.length > 0) ? searchResult[0] : null;
-                var searchReim = (entry && entry.reim) ? entry.reim.toLowerCase().trim() : normalizedSearch;
-                var searchLose = (entry && entry.reim_lose) ? entry.reim_lose : reimLose(searchReim);
+            var qq = encodeURIComponent('"' + normalizedSearch.replace(/["\\*]/g, '') + '"');
+            return supabaseCall('woerter?select=*&or=(begriff.ilike.' + qq + ',nebenform.ilike.' + qq + ')&order=begriff.asc&limit=20').then(function(searchResult) {
+                var varianten = [], gesehenReim = {};
+                (searchResult || []).forEach(function(e) {
+                    var istBegriff = (e.begriff || '').toLowerCase().trim() === normalizedSearch;
+                    var r = istBegriff ? e.reim : e.nebenform_reim;
+                    r = (r || '').toLowerCase().trim();
+                    if (!r || gesehenReim[r]) return;
+                    gesehenReim[r] = 1;
+                    varianten.push({ begriff: istBegriff ? e.begriff : e.nebenform, von: istBegriff ? '' : e.begriff, reim: r,
+                                     lose: istBegriff && e.reim_lose ? e.reim_lose : reimLose(r), istBegriff: istBegriff });
+                });
+                varianten.sort(function(a, b) { return (b.istBegriff ? 1 : 0) - (a.istBegriff ? 1 : 0); });
+                var v = varianten[wahl || 0] || varianten[0] || null;
+                var searchReim = v ? v.reim : normalizedSearch;
+                var searchLose = v ? v.lose : reimLose(searchReim);
                 if (!searchReim) return { rein: [], unrein: [] };
-                var pRein = supabaseCall('woerter?select=*&reim=ilike.' + encodeURIComponent(searchReim) + '&order=begriff.asc&limit=200');
-                var pReinPart = supabaseCall('woerter?select=*&nebenform_reim=ilike.' + encodeURIComponent(searchReim) + '&order=begriff.asc&limit=200');
-                var pUnrein = searchLose ? supabaseCall('woerter?select=*&reim_lose=eq.' + encodeURIComponent(searchLose) + '&reim=not.ilike.' + encodeURIComponent(searchReim) + '&order=begriff.asc&limit=200') : Promise.resolve([]);
+                var sr = encodeURIComponent(searchReim);
+                var pRein = supabaseCall('woerter?select=*&reim=ilike.' + sr + '&order=begriff.asc&limit=1000');
+                var pReinPart = supabaseCall('woerter?select=*&nebenform_reim=ilike.' + sr + '&order=begriff.asc&limit=1000');
+                var pUnrein = searchLose ? supabaseCall('woerter?select=*&reim_lose=eq.' + encodeURIComponent(searchLose) + '&reim=not.ilike.' + sr + '&order=begriff.asc&limit=1000') : Promise.resolve([]);
                 return Promise.all([pRein, pReinPart, pUnrein]).then(function(res) {
                     var f = function(w) { return w.begriff.toLowerCase().trim() !== normalizedSearch; };
                     var reinBase = (res[0] || []).filter(f);
@@ -915,7 +946,7 @@
                     var seen = {}, rein = [];
                     reinBase.concat(partizipEntries).forEach(function(w) { var k = (w.begriff || '').toLowerCase().trim(); if (!seen[k]) { seen[k] = 1; rein.push(w); } });
                     rein.sort(function(a, b) { return (a.begriff || '').localeCompare(b.begriff || ''); });
-                    return { rein: rein, unrein: (res[2] || []).filter(f) };
+                    return { rein: rein, unrein: (res[2] || []).filter(f), varianten: varianten, wahl: varianten.indexOf(v), reim: searchReim };
                 });
             });
         }
@@ -1157,11 +1188,22 @@
         function renderReimlexikon() {
             var searchTerm = state.filter.reim || '';
             var html = '<div class="search-box">';
-            html += '<input type="search" id="search-reim" class="input" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Mundartbegriff eingeben..." value="' + searchTerm + '">';
+            html += '<input type="search" id="search-reim" class="input" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Mundartbegriff eingeben..." value="' + _escVal(searchTerm) + '">';
             html += '<div class="search-hint">💡 Drücke Enter (iPad: «Suchen»)</div></div>';
             if (reimLoading) {
                 html += '<div class="loading"><div class="spinner"></div></div>';
             } else if (searchTerm.trim()) {
+                var vs = reimResults.varianten || [];
+                if (vs.length > 1) {
+                    html += '<div class="search-box" style="margin-bottom:10px;"><div style="font-size:13px;color:var(--text-muted);margin-bottom:6px;">Mehrere Einträge mit verschiedenem Reim:</div>';
+                    vs.forEach(function(v, i) {
+                        html += '<span class="similar-word-chip" style="' + (i === reimResults.wahl ? 'background:var(--accent-color);color:#fff;' : '') + '" onclick="doReimSearch(' + i + ')">'
+                              + _escVal(v.begriff) + (v.von ? ' (von ' + _escVal(v.von) + ')' : '') + ' → ' + _escVal(v.reim) + '</span>';
+                    });
+                    html += '</div>';
+                } else if (vs.length === 1 && vs[0].von) {
+                    html += '<div style="font-size:13px;color:var(--text-muted);margin:0 0 10px 4px;">«' + _escVal(vs[0].begriff) + '» ist die Nebenform von «' + _escVal(vs[0].von) + '» – Reim «' + _escVal(vs[0].reim) + '»</div>';
+                }
                 html += '<div class="reim-section"><h3>Reine Reime (' + reimResults.rein.length + ')</h3>';
                 if (reimResults.rein.length === 0) html += '<div class="empty">Keine reinen Reime gefunden</div>';
                 else reimResults.rein.forEach(function(w) { html += renderCard(w); });
@@ -1177,11 +1219,11 @@
             return html;
         }
         
-        function doReimSearch() {
+        function doReimSearch(wahl) {
             var searchTerm = state.filter.reim;
             if (!searchTerm || !searchTerm.trim()) { reimResults = { rein: [], unrein: [] }; render(); return; }
             reimLoading = true; render();
-            searchReime(searchTerm).then(function(results) { reimResults = results; reimLoading = false; render(); });
+            searchReime(searchTerm, typeof wahl === 'number' ? wahl : 0).then(function(results) { reimResults = results; reimLoading = false; render(); });
         }
         
         // Bearbeiten View
